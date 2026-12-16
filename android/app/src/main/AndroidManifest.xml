@@ -7,6 +7,7 @@
     <uses-sdk tools:overrideLibrary="com.google.ai.edge.litertlm" />
 
     <application
+        android:name=".AuGPTApp"
         android:allowBackup="false"
         android:largeHeap="true"
         android:usesCleartextTraffic="true"
@@ -31,6 +32,13 @@
             </intent-filter>
 
         </activity>
+
+        <!-- tela que mostra o erro quando o app fecha (processo separado) -->
+        <activity
+            android:name=".ErroActivity"
+            android:process=":erro"
+            android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
 
         <!-- LiteRT-LM: bibliotecas do sistema para a GPU (OpenCL) -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />

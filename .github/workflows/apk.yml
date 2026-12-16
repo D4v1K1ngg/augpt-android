@@ -54,6 +54,16 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
+      # diagnóstico: quais bibliotecas nativas entraram no APK e do que a do llama.cpp depende
+      - name: Conferir o APK
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep -E "lib/" | awk '{print $1, $4}'
+          unzip -p "$APK" lib/arm64-v8a/libllama-cpp-arm64.so > /tmp/llama.so
+          READELF=$(ls "$ANDROID_HOME"/ndk/29.0.13113456/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf)
+          echo "--- dependências do llama.cpp:"; "$READELF" -d /tmp/llama.so | grep NEEDED
+          echo "--- instruções i8mm (smmla) no llama.cpp:"; "$ANDROID_HOME"/ndk/29.0.13113456/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-objdump -d /tmp/llama.so | grep -c smmla || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: AuGPT-apk-${{ matrix.variante }}
