@@ -33,10 +33,12 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
-
+      # o Android SDK já vem no runner do GitHub; só faltam o NDK e o CMake certos
       - name: NDK e CMake (o llama.cpp é compilado aqui)
-        run: sdkmanager --install "ndk;29.0.13113456" "cmake;3.22.1"
+        run: |
+          SDKM=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" --install "ndk;29.0.13113456" "cmake;3.22.1"
 
       - name: Dependências (o postinstall otimiza o llama.cpp para ARM)
         run: npm ci
