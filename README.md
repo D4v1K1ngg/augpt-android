@@ -41,7 +41,7 @@ Se o SearXNG falhar, a busca cai no DuckDuckGo e no Bing e só tenta o SearXNG d
 ## Limitações (leia antes)
 - **O Qwen 3.5 ainda não roda.** O `llama-cpp-capacitor` 0.1.5 traz um llama.cpp anterior à arquitetura do Qwen 3.5, e o Gemma 4 só roda aqui porque usa o LiteRT-LM.
 - **O llama.cpp roda só no processador.** Para compensar, o `scripts/otimizar-llama.cjs` liga os kernels ARM com dotprod e i8mm, que vêm desligados no plugin. Num celular sem essas instruções, rode `AUGPT_LLAMA_GENERICO=1 npm install`. A GPU fica só para o Gemma 4, pelo LiteRT-LM.
-- **O LiteRT-LM entra como `latest.release`** em `android/app/build.gradle`. Se uma versão nova mudar a API e quebrar a compilação, fixe a última versão que funcionou.
+- **O LiteRT-LM está fixo na 0.20.1** (`android/app/build.gradle`), compilado com Kotlin 2.4 (`android/build.gradle`). Para atualizar, troque os dois juntos.
 - **O download precisa do app aberto.** Se ele for interrompido, toque em Baixar de novo. O arquivo parcial é descartado e nunca fica parecendo um modelo pronto.
 - **Pesquisa sem SearXNG:** sem o SearXNG, a busca depende do DuckDuckGo e do Bing. Se os dois bloquearem por excesso de buscas, o app avisa e responde só com o que o modelo sabe.
 - **Ainda não foi testado num aparelho de verdade.** A interface e a pesquisa foram testadas no navegador, e o llama.cpp com as otimizações ARM foi compilado para arm64. A compilação do APK e o desempenho no S26 Ultra ainda precisam ser conferidos.
