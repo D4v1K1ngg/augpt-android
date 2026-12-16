@@ -1,0 +1,25 @@
+{
+  "name": "augpt-android",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AuGPT para Android — pesquisa na web, voz e modelo local (llama.cpp) rodando no próprio celular.",
+  "scripts": {
+    "postinstall": "node scripts/otimizar-llama.cjs",
+    "build": "esbuild src/main.js --bundle --format=iife --target=chrome110 --outfile=www/app.js",
+    "sync": "npm run build && npx cap sync android",
+    "apk": "npm run sync && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor-community/speech-recognition": "^9.0.0",
+    "@capacitor-community/text-to-speech": "^9.0.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/file-transfer": "^3.0.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "llama-cpp-capacitor": "0.1.5"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.0",
+    "esbuild": "^0.25.0"
+  }
+}
