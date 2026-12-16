@@ -59,6 +59,16 @@ if (generico) {
 const mudou = trocar(cmake, paresCmake, '#');
 console.log(mudou ? `[otimizar-llama] CMakeLists ajustado${generico ? '' : ' para ARM (dotprod+i8mm)'}` : '[otimizar-llama] CMakeLists já estava ajustado');
 
+/* ---------- 1b. sem a .so pré-compilada do plugin ----------
+ * O pacote traz uma libllama-cpp-arm64.so pronta em src/main/jniLibs/arm64-v8a. Ela ganhava da compilada
+ * pelo CMake (então nenhuma otimização entrava) e depende de libc++_shared.so, que não vai no APK — o app
+ * fechava ao abrir com UnsatisfiedLinkError. Apagando, entra só a compilada aqui (com a libc++ estática). */
+const preCompilada = path.join(raiz, 'src', 'main', 'jniLibs');
+if (fs.existsSync(preCompilada)) {
+  fs.rmSync(preCompilada, { recursive: true, force: true });
+  console.log('[otimizar-llama] .so pré-compilada do plugin removida');
+}
+
 /* ---------- 2. build.gradle compatível com AGP 9 ---------- */
 const mudouGradle = trocar(gradle, [
   // o plugin lia project.hasProperty (sempre falso) e caía no SDK 35 fixo
@@ -68,6 +78,8 @@ const mudouGradle = trocar(gradle, [
   // ndkVersion pertence ao bloco android {}, não ao cmake {}
   ['            ndkVersion "29.0.13113456"\n', ''],
   ['    namespace "ai.annadata.plugin.capacitor"\n', '    namespace "ai.annadata.plugin.capacitor"\n    ndkVersion "29.0.13113456"\n    packaging { jniLibs { pickFirsts += [\'**/libllama-cpp-arm64.so\'] } }\n'],
+  // libc++ estática: a .so não depende de libc++_shared.so
+  ['        ndk {\n            abiFilters \'arm64-v8a\'\n        }\n', "        ndk {\n            abiFilters 'arm64-v8a'\n        }\n        externalNativeBuild { cmake { arguments '-DANDROID_STL=c++_static' } }\n"],
   // targetSdkVersion em biblioteca foi removido no AGP 9
   [/\n\s*targetSdkVersion [^\n]+/, ''],
 ], '//');
