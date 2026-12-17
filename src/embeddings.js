@@ -10,6 +10,7 @@ import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Tokenizer } from '@huggingface/tokenizers';
 import { Nativo } from './nativo.js';
+import { cfg as ajustes } from './estado.js';
 import { nativo } from './motor.js';
 import { avisar } from './estado.js';
 
@@ -95,11 +96,17 @@ async function carregarTokenizador() {
 let disponivelCache = null;
 /** Pronto para usar? (instalado e carregável; o resultado fica guardado até instalar/apagar) */
 export async function disponivel() {
+  if (ajustes.embeddings === false) return false; // desligado pelo usuário em Ajustes → Pesquisa
   if (disponivelCache !== null) return disponivelCache;
   disponivelCache = await instalado();
   return disponivelCache;
 }
 export const esquecerDisponibilidade = () => { disponivelCache = null; };
+
+/** Tira o modelo da memória (ao desligar em Ajustes). */
+export async function liberar() {
+  await Nativo.embedLiberar().catch(() => {});
+}
 
 /** Pré-carrega tokenizador e modelo (para a primeira pesquisa não esperar). */
 export async function preCarregar() {

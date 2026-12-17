@@ -17,6 +17,7 @@ const PADRAO = {
   vozSupertonic: 'M1',
   extras: [], // modelos adicionados por URL ou importados do celular
   gpu: true, // Gemma 4 (LiteRT-LM) tenta a GPU primeiro
+  embeddings: true, // usa o EmbeddingGemma na pesquisa (se baixado)
   mtp: 'auto', // drafter MTP do Gemma 4: 'auto' | 'ligado' | 'desligado'
   testes: [], // histórico do teste de velocidade
   searxng: 'off', // off | termux | externo

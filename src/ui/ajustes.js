@@ -198,10 +198,10 @@ const paginaPesquisa = {
     const blocoEmb = inst
       ? `<div class="dl"><div class="barra"><i id="embBarra" style="width:${inst.total ? (inst.bytes / inst.total) * 100 : 0}%"></i></div><span class="progresso-txt" id="embTxt">${esc(inst.texto)}</span></div>`
       : tem
-        ? '<div class="botoes"><span class="selo">instalada</span><button class="botao pequeno perigo" id="embApagar" type="button">Apagar</button></div>'
+        ? `${campo('Usar na pesquisa', cfg.embeddings !== false ? 'Ligado: escolhe trechos pelo sentido' : 'Desligado: escolhe trechos só pelas palavras', chave('chEmb', cfg.embeddings !== false))}<div class="botoes"><span class="selo">instalada</span><button class="botao pequeno perigo" id="embApagar" type="button">Apagar</button></div>`
         : `<button class="botao pequeno" id="embInstalar" type="button">${ICONES.baixar} Baixar · ${embeddings.TAMANHO_MB} MB</button>`;
     el.innerHTML = `
-      <div class="cartao-modelo ${tem ? 'em-uso' : ''}">
+      <div class="cartao-modelo ${tem && cfg.embeddings !== false ? 'em-uso' : ''}">
         <div class="cab"><strong>Pesquisa melhorada (EmbeddingGemma)</strong></div>
         <p>Escolhe os trechos das páginas pelo sentido da pergunta, não só pelas palavras — o mesmo do AuGPT desktop, onde acertou o trecho certo em 29 de 31 perguntas (19 sem ele).</p>
         ${blocoEmb}
@@ -225,6 +225,14 @@ const paginaPesquisa = {
         aviso('Pesquisa melhorada pronta');
         embeddings.preCarregar().catch((e) => aviso(e.message, 5000));
       } catch (er) { aviso(er.message, 5000); }
+      redesenharFolha();
+    });
+    $('chEmb')?.addEventListener('change', async (e) => {
+      cfg.embeddings = e.target.checked;
+      salvarCfg();
+      if (cfg.embeddings) embeddings.preCarregar().catch((er) => aviso(er.message, 5000));
+      else await embeddings.liberar();
+      aviso(cfg.embeddings ? 'EmbeddingGemma ligado' : 'EmbeddingGemma desligado');
       redesenharFolha();
     });
     $('embApagar')?.addEventListener('click', async () => {
@@ -324,7 +332,7 @@ const paginaVoz = {
       blocoSupertonic = `<button class="botao pequeno" id="vozInstalar" type="button">${ICONES.baixar} Baixar a voz do AuGPT · ${supertonic.TAMANHO_MB} MB</button>`;
     }
     el.innerHTML = `
-      <div class="cartao-modelo ${tem ? 'em-uso' : ''}">
+      <div class="cartao-modelo ${tem && cfg.embeddings !== false ? 'em-uso' : ''}">
         <div class="cab"><strong>Voz do AuGPT (Supertonic 3)</strong></div>
         <p>A mesma voz do AuGPT desktop, gerada no próprio celular, sem internet. Mais natural que a voz do Android.</p>
         ${blocoSupertonic}
@@ -408,7 +416,7 @@ function cartaoTeste(t) {
   const m = acharModelo(t.modelo);
   const linha = (k, v, u) => `<div class="linha-info"><span>${k}</span><b>${v} <small>${u}</small></b></div>`;
   return `<div class="info-bloco teste">
-    <div class="teste-cab"><b>${esc(m?.nome || t.modelo)} · ${t.backend.toUpperCase()}${t.mtp && t.mtp !== 'desligado' ? ' + MTP' : ''}</b><small>${new Date(t.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${t.rodadas} rodadas</small></div>
+    <div class="teste-cab"><b>${esc(m?.nome || t.modelo)} · ${t.backend.toUpperCase()}${t.mtp === 'ligado' ? ' + MTP' : t.mtp === 'auto' ? ' + MTP auto' : ''}</b><small>${new Date(t.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${t.rodadas} rodadas</small></div>
     ${linha('Geração', num(t.media.geracao), 'tok/s')}
     ${linha('Leitura do prompt', num(t.media.leitura, 0), 'tok/s')}
     ${linha('Primeiro token', num(t.media.primeiroToken, 2), 's')}
@@ -433,7 +441,7 @@ const paginaVelocidade = {
     el.innerHTML = `
       <p class="sx-nota">Mede quantos tokens por segundo o modelo lê e escreve neste celular, com 256 tokens de entrada e 256 de saída. É o mesmo teste do Google AI Edge Gallery. Na pesquisa a geração fica um pouco mais lenta, porque o prompt é bem maior.</p>
       ${campo('Modelo', '', `<select id="benchModelo" class="seletor-campo">${baixados.map((x) => `<option value="${x.id}" ${x.id === escolhido ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select>`)}
-      ${litert ? campo('Comparar', 'Roda o teste duas vezes: GPU sem e com MTP', chave('chComparar', paginaVelocidade.comparar ?? true)) : '<p class="sx-nota">Modelos .gguf rodam no processador (llama.cpp).</p>'}
+      ${litert ? campo('Comparar', 'Roda o teste três vezes: sem MTP, MTP sempre e MTP automático', chave('chComparar', paginaVelocidade.comparar ?? true)) : '<p class="sx-nota">Modelos .gguf rodam no processador (llama.cpp).</p>'}
       <button class="botao" id="benchIniciar" type="button">Iniciar teste</button>
       <p class="sx-nota" id="benchEstado" hidden></p>
       <div id="benchResultados">${ultimos.map(cartaoTeste).join('')}</div>
@@ -448,7 +456,7 @@ const paginaVelocidade = {
       botao.disabled = true;
       st.hidden = false;
       const planos = litert
-        ? ((paginaVelocidade.comparar ?? true) ? [['desligado', 'GPU sem MTP'], ['ligado', 'GPU com MTP']] : [[cfg.mtp === 'desligado' ? 'desligado' : 'ligado', 'GPU']])
+        ? ((paginaVelocidade.comparar ?? true) ? [['desligado', 'GPU sem MTP'], ['ligado', 'GPU com MTP sempre'], ['auto', 'GPU com MTP automático']] : [[cfg.mtp === 'desligado' ? 'desligado' : 'ligado', 'GPU']])
         : [['desligado', 'processador']];
       try {
         for (const [mtp, rotulo] of planos) {
