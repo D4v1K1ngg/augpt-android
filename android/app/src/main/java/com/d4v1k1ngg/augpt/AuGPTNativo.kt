@@ -194,7 +194,8 @@ class AuGPTNativo : Plugin() {
 
     @PluginMethod
     fun baixarEstado(call: PluginCall) {
-        val id = call.getLong("id") ?: return call.reject("id vazio")
+        // getLong do Capacitor devolve null para números pequenos (o JSON os lê como Integer)
+        val id = call.data.optLong("id", -1L).takeIf { it >= 0 } ?: return call.reject("id vazio")
         dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
             if (c == null || !c.moveToFirst()) return call.resolve(JSObject().put("estado", "sumiu"))
             val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
@@ -228,7 +229,8 @@ class AuGPTNativo : Plugin() {
 
     @PluginMethod
     fun baixarCancelar(call: PluginCall) {
-        val id = call.getLong("id") ?: return call.reject("id vazio")
+        // getLong do Capacitor devolve null para números pequenos (o JSON os lê como Integer)
+        val id = call.data.optLong("id", -1L).takeIf { it >= 0 } ?: return call.reject("id vazio")
         dm.remove(id)
         call.resolve()
     }

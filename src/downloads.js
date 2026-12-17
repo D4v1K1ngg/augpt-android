@@ -15,6 +15,7 @@ const ativos = (() => { try { return JSON.parse(localStorage.getItem(CHAVE)) || 
 const salvar = () => localStorage.setItem(CHAVE, JSON.stringify(ativos));
 const estados = {}; // idDoModelo → { p, bytes, total, estado, motivo }
 let relogio = null;
+const falhas = {};
 
 export const progresso = (id) => estados[id] || null;
 export const baixando = (id) => id in ativos;
@@ -95,8 +96,13 @@ async function passo() {
       const total = e.total > 0 ? e.total : (acharModelo(idModelo)?.gb || 0) * 1e9;
       estados[idModelo] = { p: total ? e.bytes / total : 0, bytes: e.bytes, total, estado: e.estado, motivo: e.motivo };
     } catch (err) {
+      // não fica mais em "Começando…" calado: depois de alguns erros seguidos, avisa
       console.warn('[downloads]', err);
+      falhas[idModelo] = (falhas[idModelo] || 0) + 1;
+      if (falhas[idModelo] === 4) aviso(`Não consigo acompanhar o download: ${err.message || err}`, 6000);
+      continue;
     }
+    falhas[idModelo] = 0;
   }
   avisar('downloads');
 }
