@@ -67,13 +67,13 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mt
   await descarregar();
   if (!nativo) {
     await new Promise((r) => setTimeout(r, 400));
-    carregado = { id: m.id, chave, motor: litert ? 'litert' : 'llama', backend: litert && gpu ? 'gpu' : 'cpu', visao: comVisao };
+    carregado = { id: m.id, chave, motor: litert ? 'litert' : 'llama', backend: litert && gpu ? 'gpu' : 'cpu', visao: comVisao, pensar: jeitoDePensar(m) };
     return;
   }
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
     const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao });
-    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao };
+    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, pensar: 'nativo' };
     if (comVisao && !r.visao) console.warn('[motor] a parte de visão não iniciou:', r.erroVisao);
     if (r.erroMtp) console.warn('[motor] MTP não iniciou, seguindo sem ele:', r.erroMtp);
     if (gpu && r.backend !== 'gpu') console.warn('[motor] GPU indisponível, usando CPU:', r.erroGpu);
@@ -93,8 +93,33 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mt
     },
     (p) => aoProgresso?.(p / 100),
   );
-  carregado = { id: m.id, chave, motor: 'llama', backend: 'cpu', formato: m.formato || 'chatml' };
+  carregado = { id: m.id, chave, motor: 'llama', backend: 'cpu', formato: m.formato || 'chatml', pensar: jeitoDePensar(m) };
 }
+
+/** Separa o raciocínio (<think>…</think>) da resposta, também no meio do streaming. */
+export function separarPensamento(t) {
+  const s = String(t || '');
+  const i = s.indexOf('<think>');
+  if (i < 0) {
+    // alguns modelos começam direto no raciocínio e só fecham com </think>
+    const f = s.indexOf('</think>');
+    if (f >= 0) return { pensamento: s.slice(0, f).trim(), resposta: semPensamento(s.slice(f + 8)) };
+    return { pensamento: '', resposta: semPensamento(s) };
+  }
+  const f = s.indexOf('</think>', i);
+  if (f < 0) return { pensamento: s.slice(i + 7).trim(), resposta: semPensamento(s.slice(0, i)), pensando: true };
+  return { pensamento: s.slice(i + 7, f).trim(), resposta: semPensamento(s.slice(0, i) + s.slice(f + 8)) };
+}
+
+/** 'nativo' se o modelo carregado tem modo de pensar próprio; 'prompt' se é simulado pedindo o raciocínio. */
+export function jeitoDePensar(m) {
+  if (!m) return 'prompt';
+  if (m.motor === 'litert') return 'nativo';
+  if (m.formato === 'chatml-sem-pensar') return 'nativo'; // Qwen3 híbrido
+  return 'prompt';
+}
+
+const PENSAR_PROMPT = 'Antes de responder, pense passo a passo dentro de <think> e </think> (curto e objetivo). Depois das tags, escreva só a resposta final.';
 
 /** Tira o bloco de raciocínio do Qwen3 (<think>…</think>) se o modelo insistir em pensar. */
 export function semPensamento(t) {
@@ -117,14 +142,20 @@ export function conversar(mensagens, opcoes = {}) {
 }
 
 async function gerar(mensagens, opcoes = {}) {
-  if (!nativo) return demo(mensagens, opcoes.aoToken);
+  // pensar simulado: pede o raciocínio em <think> no próprio prompt
+  if (opcoes.pensar && carregado && carregado.pensar !== 'nativo') {
+    mensagens = mensagens.map((m, i) => (i === 0 && m.role === 'system' ? { ...m, content: `${m.content}\n\n${PENSAR_PROMPT}` } : m));
+    if (mensagens[0]?.role !== 'system') mensagens = [{ role: 'system', content: PENSAR_PROMPT }, ...mensagens];
+    opcoes = { ...opcoes, maxTokens: (opcoes.maxTokens || 1024) + 600 };
+  }
+  if (!nativo) return demo(mensagens, opcoes.aoToken, opcoes);
   if (carregado?.motor === 'litert') return gerarLitert(mensagens, opcoes);
   return gerarLlama(mensagens, opcoes);
 }
 
 let seqLitert = 0;
 /** Gemma 4 pelo LiteRT-LM: o sistema vira systemInstruction, o meio vira histórico e a última mensagem é enviada. */
-async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, imagens = [] } = {}) {
+async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, aoPensamento, imagens = [], pensar = false, amostra = {} } = {}) {
   const id = `g${++seqLitert}`;
   const sistema = mensagens.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const resto = mensagens.filter((m) => m.role !== 'system');
@@ -142,32 +173,43 @@ async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoT
   const ouvinte = await Nativo.addListener('litertToken', (d) => {
     if (d.id !== id) return;
     partes++;
-    aoToken?.(semPensamento(d.texto));
+    const sp = separarPensamento(d.texto);
+    if (d.pensamento || sp.pensamento) aoPensamento?.(d.pensamento || sp.pensamento);
+    aoToken?.(sp.resposta);
   });
   try {
-    const r = await Nativo.litertGerar({ id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens, imagens });
-    const texto = semPensamento(r.texto);
+    const nativoPensa = pensar && carregado?.pensar === 'nativo';
+    const r = await Nativo.litertGerar({
+      id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens: maxTokens + (nativoPensa ? 1500 : 0), imagens,
+      pensar: nativoPensa, topK: amostra.topK || 64, topP: amostra.topP ?? 0.95, semente: amostra.semente || 0, repeticao: amostra.repeticao || 1,
+    });
+    const sp = separarPensamento(r.texto);
+    const texto = sp.resposta;
+    const pensamento = (r.pensamento || sp.pensamento || '').trim();
     const seg = (performance.now() - inicio) / 1000;
     // medida do próprio motor (só a geração, sem a leitura do prompt); sem ela, estimativa
     const md = r.medida;
-    if (md?.geracao > 0) return { texto, tokens: md.tokensSaida, porSegundo: md.geracao, leitura: md.leitura, tokensEntrada: md.tokensEntrada, primeiroToken: md.primeiroToken, parado: !!r.parado, partes };
-    const tokens = Math.round(texto.length / 4);
-    return { texto, tokens, porSegundo: tokens / seg, parado: !!r.parado, partes };
+    if (md?.geracao > 0) return { texto, pensamento, tokens: md.tokensSaida, porSegundo: md.geracao, leitura: md.leitura, tokensEntrada: md.tokensEntrada, primeiroToken: md.primeiroToken, parado: !!r.parado, partes };
+    const tokens = Math.round((texto.length + pensamento.length) / 4);
+    return { texto, pensamento, tokens, porSegundo: tokens / seg, parado: !!r.parado, partes };
   } finally {
     ouvinte.remove();
   }
 }
 
-async function gerarLlama(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken } = {}) {
+async function gerarLlama(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, aoPensamento, pensar = false, amostra = {} } = {}) {
   if (!ctx) throw new Error('Nenhum modelo carregado. Abra os Ajustes e baixe um modelo.');
+  // Qwen3 híbrido: com "pensar" ligado tira o bloco <think> vazio que desliga o raciocínio
+  const formato = pensar && carregado.formato === 'chatml-sem-pensar' ? 'chatml' : carregado.formato;
   const params = {
-    prompt: montarPrompt(carregado.formato, mensagens),
-    n_predict: maxTokens,
+    prompt: montarPrompt(formato, mensagens),
+    n_predict: maxTokens + (pensar && carregado.pensar === 'nativo' ? 1500 : 0),
     temperature: temperatura,
-    top_p: 0.9,
-    top_k: 40,
-    min_p: 0.05,
-    penalty_repeat: 1.05,
+    top_p: amostra.topP ?? 0.9,
+    top_k: amostra.topK || 40,
+    min_p: amostra.minP ?? 0.05,
+    penalty_repeat: amostra.repeticao || 1.05,
+    ...(amostra.semente ? { seed: amostra.semente } : {}),
     stop: ['<|im_end|>', '<end_of_turn>', '<|endoftext|>'],
   };
   let acumulado = '';
@@ -177,14 +219,17 @@ async function gerarLlama(mensagens, { maxTokens = 1024, temperatura = 0.6, aoTo
     if (!d?.token) return;
     tokens++;
     acumulado += d.token;
-    aoToken?.(semPensamento(acumulado));
+    const sp = separarPensamento(acumulado);
+    if (sp.pensamento) aoPensamento?.(sp.pensamento);
+    aoToken?.(sp.resposta);
   };
   // sem response_format: a gramática JSON de reserva do plugin 0.1.5 não aceita listas, então o
   // planejador pede JSON no texto e o agente lê com tolerância
   const r = await ctx.completion(params, cb);
-  const texto = semPensamento(r?.content || r?.text || acumulado);
+  const sp = separarPensamento(r?.content || r?.text || acumulado);
+  const texto = sp.resposta;
   const seg = (performance.now() - inicio) / 1000;
-  return { texto, tokens: r?.timings?.predicted_n || tokens, porSegundo: r?.timings?.predicted_per_second || tokens / seg, parado: !!r?.stopped_word || !!r?.interrupted };
+  return { texto, pensamento: sp.pensamento, tokens: r?.timings?.predicted_n || tokens, porSegundo: r?.timings?.predicted_per_second || tokens / seg, parado: !!r?.stopped_word || !!r?.interrupted };
 }
 
 export async function parar() {
@@ -196,7 +241,7 @@ export async function parar() {
 /* ------------------------------ demonstração (navegador) ------------------------------ */
 
 let demoParar = false;
-async function demo(mensagens, aoToken) {
+async function demo(mensagens, aoToken, opcoes = {}) {
   globalThis.__ultimoPrompt = mensagens; // para inspeção nos testes do navegador
   demoParar = false;
   const sistema = mensagens[0]?.content || '';
@@ -210,14 +255,18 @@ async function demo(mensagens, aoToken) {
   texto = fontes
     ? `## Resumo\n\nModo de **demonstração** no navegador: aqui entraria a resposta do modelo local, usando as ${fontes} fontes lidas [1][2].\n\n- Primeiro ponto, com citação [1]\n- Segundo ponto, segundo a comunidade [2]\n\n**Conclusão:** no celular, o modelo local escreve esta parte.`
     : 'Olá! Este é o **modo de demonstração** do AuGPT no navegador. No celular, o modelo local responde aqui.';
+  if (opcoes.pensar) texto = `<think>O usuário quer saber isso. Vou organizar os pontos principais e responder direto.</think>${texto}`;
   let saida = '';
   for (const parte of texto.split(/(\s+)/)) {
     if (demoParar) break;
     saida += parte;
-    aoToken?.(saida);
+    const sp = separarPensamento(saida);
+    if (sp.pensamento) opcoes.aoPensamento?.(sp.pensamento);
+    aoToken?.(sp.resposta);
     await new Promise((r) => setTimeout(r, 18));
   }
-  return { texto: saida, tokens: saida.split(/\s+/).length, porSegundo: 22 };
+  const sp = separarPensamento(saida);
+  return { texto: sp.resposta, pensamento: sp.pensamento, tokens: saida.split(/\s+/).length, porSegundo: 22 };
 }
 
 /* ------------------------------ teste de velocidade ------------------------------ */

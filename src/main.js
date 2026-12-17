@@ -3,7 +3,7 @@
  * Ajustes, seletor de modelo e gaveta de conversas ficam em src/ui/.
  */
 import { App } from '@capacitor/app';
-import { $, cfg, salvarCfg, estado, modeloAtual, acharModelo, aviso, ICONES, ouvir as ouvirEvento, avisar, registrarVelocidade } from './estado.js';
+import { $, cfg, salvarCfg, estado, modeloAtual, acharModelo, aviso, ICONES, ouvir as ouvirEvento, avisar, registrarVelocidade, geracaoDe } from './estado.js';
 import * as motor from './motor.js';
 import { responder, PROFUNDIDADE, resumirConversa, tokensDe } from './agente.js';
 import { ouvir, pararDeOuvir, estaOuvindo, falar, calar } from './voz.js';
@@ -15,12 +15,13 @@ import * as dl from './downloads.js';
 import * as embeddings from './embeddings.js';
 import { aparelho, avaliar, recomendar } from './aparelho.js';
 import { todosModelos } from './estado.js';
-import { folhaAberta, voltarFolha } from './ui/folha.js';
+import { folhaAberta, voltarFolha, fecharFolha } from './ui/folha.js';
 import { abrirAjustes, configurarAjustes, aplicarAparencia, atualizarPainelSearxng } from './ui/ajustes.js';
 import { abrirSeletor, configurarSeletor } from './ui/seletor.js';
 import { abrirGaveta, fecharGaveta, gavetaAberta, configurarGaveta } from './ui/gaveta.js';
 import { abrirPrimeirosPassos } from './ui/primeiros.js';
 import * as anexos from './anexos.js';
+import { Sistema, nativo as sistemaNativo, arquivoComoFile } from './sistema.js';
 
 /** A conversa aberta: { id, titulo, modelo, criada, atualizada, mensagens: [{ role, content, fontes?, info? }] } */
 let atual = conv.nova(cfg.modelo);
@@ -75,9 +76,28 @@ function atualizarModo() {
   const p = presetAtual();
   b.innerHTML = `${ICONES.raio}${p ? p[1] : 'Personalizado'}${ICONES.seta}`;
   b.classList.toggle('ligada', cfg.modo !== 'nunca');
-  const sxTxt = { ok: ' · SearXNG ✓', iniciando: ' · SearXNG iniciando…', fora: ' · SearXNG fora do ar' }[estado.searxng] || '';
-  $('dica').textContent = `${p ? p[2] : `Pesquisa ${cfg.modo} · ${PROFUNDIDADE[cfg.profundidade].nome}`}${sxTxt}`;
+  b.title = p ? p[2] : `Pesquisa ${cfg.modo} · ${PROFUNDIDADE[cfg.profundidade].nome}`;
+  atualizarPensar();
 }
+
+/* ------------------------------ Think (pensar antes de responder) ------------------------------ */
+
+function atualizarPensar() {
+  const b = $('btnPensar');
+  b.innerHTML = `${ICONES.lampada}Think`;
+  b.classList.toggle('ligada', !!cfg.pensar);
+  b.setAttribute('aria-pressed', cfg.pensar ? 'true' : 'false');
+}
+$('btnPensar').onclick = () => {
+  cfg.pensar = !cfg.pensar;
+  salvarCfg();
+  atualizarPensar();
+  const m = modeloAtual();
+  if (!cfg.pensar) return aviso('Think desligado: respostas mais rápidas');
+  aviso(motor.jeitoDePensar(m) === 'nativo'
+    ? 'Think ligado: o modelo raciocina antes de responder (mais lento, costuma acertar mais)'
+    : `Think ligado: o ${m?.nome || 'modelo'} não tem modo de pensar próprio, então o AuGPT pede o raciocínio passo a passo`, 4500);
+};
 function fecharMenuModo() { $('menuModo').hidden = true; }
 $('btnModo').onclick = (e) => {
   e.stopPropagation();
@@ -213,6 +233,7 @@ function barraAcoes(m) {
   const ultima = atual.mensagens[atual.mensagens.length - 1] === m;
   d.innerHTML = `<button class="icone" data-a="falar" aria-label="Ler em voz alta">${ICONES.falar}</button>
     <button class="icone" data-a="copiar" aria-label="Copiar">${ICONES.copiar}</button>
+    <button class="icone" data-a="compartilhar" aria-label="Compartilhar">${ICONES.compartilhar}</button>
     ${ultima ? `<button class="icone" data-a="refazer" aria-label="Refazer">${ICONES.refazer}</button>` : ''}
     <span class="info">${m.info ? esc(m.info) : ''}</span>`;
   d.onclick = async (e) => {
@@ -225,6 +246,7 @@ function barraAcoes(m) {
       delete d.dataset.falando;
     }
     if (a === 'copiar') { await navigator.clipboard?.writeText(m.content).catch(() => {}); aviso('Copiado'); }
+    if (a === 'compartilhar') compartilharResposta(m);
     if (a === 'refazer' && !estado.gerando) {
       const anterior = atual.mensagens[atual.mensagens.length - 2];
       atual.mensagens = atual.mensagens.slice(0, -2);
@@ -238,10 +260,20 @@ function barraAcoes(m) {
   return d;
 }
 
+function blocoPensamento(texto, aberto = false) {
+  const d = document.createElement('details');
+  d.className = 'pensamento';
+  d.open = aberto;
+  d.innerHTML = `<summary>${ICONES.lampada}<span>Pensamento</span>${ICONES.seta}</summary><div class="texto-pensamento"></div>`;
+  d.querySelector('.texto-pensamento').textContent = texto;
+  return d;
+}
+
 function desenharResposta(m) {
   const el = document.createElement('div');
   el.className = 'msg assistente';
   el.innerHTML = `<div class="resposta">${md(m.content, m.fontes)}</div>`;
+  if (m.pensamento) el.prepend(blocoPensamento(m.pensamento));
   if (m.fontes?.length) el.append(cartoesFontes(m.fontes));
   el.append(barraAcoes(m));
   $('conversa').append(el);
@@ -330,6 +362,7 @@ $('menuAnexo').onclick = async (e) => {
   const tipo = e.target.closest('[data-anexo]')?.dataset.anexo;
   if (!tipo) return;
   $('menuAnexo').hidden = true;
+  if (tipo === 'colar') return colarAreaTransferencia();
   const arquivos = await anexos.escolher(tipo);
   for (const f of arquivos) {
     if (pendentes.length >= 6) { aviso('No máximo 6 anexos por mensagem'); break; }
@@ -549,8 +582,25 @@ async function enviar(texto) {
       if (t) documentos.push({ nome: d.nome, texto: t });
     }
     if (imagens.length && motor.nativo && !motor.visaoCarregada()) throw new Error('A parte de visão do modelo não iniciou neste celular. Tente fechar e abrir o app.');
-    const r = await responder(texto, atual.mensagens, { modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos }, {
-      etapa: (n, d) => cockpit.etapa(n, d),
+    await segundoPlano.iniciar();
+    let blocoPensa = null;
+    let inicioPensa = 0;
+    const r = await responder(texto, atual.mensagens, {
+      modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
+      pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()),
+    }, {
+      etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); },
+      pensamento: (t) => {
+        if (!blocoPensa) {
+          inicioPensa = performance.now();
+          blocoPensa = blocoPensamento('', true);
+          blocoPensa.classList.add('ativo');
+          blocoPensa.querySelector('summary span').textContent = 'Pensando…';
+          caixa.before(blocoPensa);
+        }
+        blocoPensa.querySelector('.texto-pensamento').textContent = t;
+        rolar();
+      },
       texto: (t) => {
         parcial = t;
         if (!quadro) quadro = requestAnimationFrame(() => { quadro = 0; caixa.innerHTML = md(parcial); rolar(); });
@@ -563,7 +613,13 @@ async function enviar(texto) {
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
     const nomeModelo = modeloAtual()?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
-    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info };
+    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}) };
+    if (blocoPensa) {
+      blocoPensa.classList.remove('ativo');
+      blocoPensa.open = false;
+      blocoPensa.querySelector('summary span').textContent = `Pensou por ${Math.max(1, Math.round((performance.now() - inicioPensa) / 1000))} s`;
+      if (r.pensamento) blocoPensa.querySelector('.texto-pensamento').textContent = r.pensamento;
+    } else if (r.pensamento) caixa.before(blocoPensamento(r.pensamento));
     atual.mensagens.push({ role: 'user', content: texto, ...(anexosMsg.length ? { anexos: anexosMsg } : {}) }, resposta);
     await conv.salvar(atual).catch((e) => console.warn('[conversas]', e));
     cancelAnimationFrame(quadro);
@@ -573,6 +629,7 @@ async function enviar(texto) {
     el.append(barraAcoes(resposta));
     rolar();
     if (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando)) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
+    segundoPlano.pronta(atual.titulo !== 'Nova conversa' ? atual.titulo : texto, final);
   } catch (e) {
     console.error(e);
     caixa.classList.remove('cursor');
@@ -583,8 +640,117 @@ async function enviar(texto) {
     $('btnEnviar').classList.remove('gerando');
     atualizarTopo();
     atualizarMemoria(ultimoCorte);
+    segundoPlano.parar();
   }
 }
+
+/* ------------------------------ segundo plano e notificações ------------------------------ */
+
+const TEXTO_ETAPA = {
+  entender: 'Entendendo o pedido…', buscar: 'Pesquisando na web…', ler: 'Lendo as páginas…', trechos: 'Escolhendo os trechos…',
+  conferir: 'Conferindo as fontes…', documentos: 'Lendo os arquivos…', ver: 'Olhando a imagem…', escrever: 'Escrevendo a resposta…',
+};
+const segundoPlano = {
+  ligado: false,
+  async iniciar() {
+    if (!sistemaNativo || cfg.segundoPlano === false) return;
+    // a primeira vez pede a permissão de notificação (Android 13+); sem ela o serviço funciona escondido
+    if (!cfg.pediuNotificacao) {
+      cfg.pediuNotificacao = true;
+      salvarCfg();
+      await Sistema.notificacoesPedir().catch(() => {});
+    }
+    try { await Sistema.segundoPlanoIniciar({ texto: 'Entendendo o pedido…' }); this.ligado = true; } catch (e) { console.warn('[segundo plano]', e); }
+  },
+  etapa(n) {
+    if (this.ligado && TEXTO_ETAPA[n]) Sistema.segundoPlanoAtualizar({ texto: TEXTO_ETAPA[n] }).catch(() => {});
+  },
+  parar() {
+    if (!this.ligado) return;
+    this.ligado = false;
+    Sistema.segundoPlanoParar().catch(() => {});
+  },
+  pronta(titulo, texto) {
+    if (!sistemaNativo || cfg.avisarPronta === false || document.visibilityState === 'visible') return;
+    const corrido = String(texto).replace(/[#*_`>]/g, '').replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim();
+    Sistema.notificar({ titulo: `Resposta pronta · ${String(titulo).slice(0, 60)}`, texto: corrido.slice(0, 300) }).catch(() => {});
+  },
+};
+
+/* ------------------------------ compartilhar ------------------------------ */
+
+async function compartilharResposta(m) {
+  const fontes = (m.fontes || []).filter((f) => f.url).map((f) => `- ${f.titulo}: ${f.url}`).join('\n');
+  const texto = `${m.content.replace(/\s*\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\]/g, '')}${fontes ? `\n\nFontes:\n${fontes}` : ''}\n\n— AuGPT`;
+  if (sistemaNativo) return Sistema.compartilharTexto({ texto, titulo: atual.titulo }).catch((e) => aviso(e.message));
+  if (navigator.share) return navigator.share({ text: texto }).catch(() => {});
+  await navigator.clipboard?.writeText(texto).catch(() => {});
+  aviso('Copiado para compartilhar');
+}
+
+/** Recebeu algo de outro app ("Compartilhar → AuGPT"): texto vai para a caixa, arquivos viram anexos. */
+async function receberCompartilhado(d) {
+  if (!d || (!d.texto && !d.arquivos?.length)) return;
+  if (folhaAberta()) fecharFolha();
+  if (d.texto) {
+    const t = d.texto.trim();
+    entrada.value = entrada.value ? `${entrada.value}\n${t}` : (/^https?:\/\/\S+$/.test(t) ? `Resuma esta página: ${t}` : t);
+    ajustarAltura();
+  }
+  for (const a of d.arquivos || []) {
+    try {
+      const f = await arquivoComoFile(a.caminho, a.nome, a.mime);
+      pendentes.push(await anexos.preparar(f));
+    } catch (e) {
+      aviso(e.message, 5000);
+    }
+  }
+  desenharAnexos();
+  aviso('Recebido de outro app: confira e envie');
+  entrada.focus();
+}
+
+/* ------------------------------ área de transferência ------------------------------ */
+
+let clipAtual = null;
+/** Ao abrir/voltar ao app: se tem algo novo copiado, oferece colar (sem ler antes: o Android avisa quando um app lê). */
+async function verificarAreaTransferencia() {
+  if (!sistemaNativo || estado.gerando) return;
+  const info = await Sistema.areaInfo().catch(() => null);
+  const chip = $('chipColar');
+  if (!info?.tem || !['texto', 'imagem'].includes(info.tipo) || !info.quando || info.quando === cfg.clipVisto || Date.now() - info.quando > 15 * 60e3) {
+    chip.hidden = true;
+    return;
+  }
+  clipAtual = info;
+  $('colarAgora').innerHTML = `${ICONES.colar}<span>${info.tipo === 'imagem' ? 'Colar a imagem que você copiou' : 'Colar o texto que você copiou'}</span>`;
+  chip.hidden = false;
+}
+async function colarAreaTransferencia() {
+  $('chipColar').hidden = true;
+  if (clipAtual) { cfg.clipVisto = clipAtual.quando; salvarCfg(); }
+  if (!sistemaNativo) {
+    const t = await navigator.clipboard?.readText?.().catch(() => '');
+    if (t) { entrada.value += t; ajustarAltura(); }
+    return;
+  }
+  try {
+    const r = await Sistema.areaLer();
+    if (r.texto) {
+      const ini = entrada.selectionStart ?? entrada.value.length;
+      entrada.value = entrada.value.slice(0, ini) + r.texto + entrada.value.slice(entrada.selectionEnd ?? ini);
+      ajustarAltura();
+      entrada.focus();
+    } else if (r.arquivo) {
+      pendentes.push(await anexos.preparar(await arquivoComoFile(r.arquivo, r.nome, r.mime)));
+      desenharAnexos();
+    }
+  } catch (e) {
+    aviso(e.message, 4000);
+  }
+}
+$('colarAgora').onclick = colarAreaTransferencia;
+$('colarFechar').onclick = () => { $('chipColar').hidden = true; if (clipAtual) { cfg.clipVisto = clipAtual.quando; salvarCfg(); } };
 
 /* ------------------------------ conversas ------------------------------ */
 
@@ -620,6 +786,17 @@ function ajustarAltura() {
   entrada.style.height = `${Math.min(entrada.scrollHeight, 160)}px`;
 }
 entrada.addEventListener('input', ajustarAltura);
+// colar imagem pelo teclado (área de transferência do Gboard/Samsung): vira anexo
+entrada.addEventListener('paste', async (e) => {
+  const arquivos = [...(e.clipboardData?.files || [])];
+  if (!arquivos.length) return;
+  e.preventDefault();
+  for (const f of arquivos) {
+    try { pendentes.push(await anexos.preparar(f)); } catch (er) { aviso(er.message, 4000); }
+  }
+  desenharAnexos();
+});
+entrada.addEventListener('focus', () => verificarAreaTransferencia());
 entrada.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar(entrada.value); }
 });
@@ -684,6 +861,7 @@ if (motor.nativo) {
 
 // ao voltar para o app (ex.: vindo do Termux): confere o SearXNG e atualiza o painel
 document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') verificarAreaTransferencia();
   if (document.visibilityState !== 'visible' || cfg.searxng === 'off') return;
   prepararSearxng({ iniciarSeParado: false }).then(atualizarPainelSearxng);
 });
@@ -703,6 +881,11 @@ window.addEventListener('beforeunload', () => calar());
   dl.retomar();
   await aparelho();
   if (!cfg.introVista) abrirPrimeirosPassos();
+  if (sistemaNativo) {
+    Sistema.addListener('compartilhado', (d) => { Sistema.compartilhadoPegar().catch(() => {}); receberCompartilhado(d); });
+    Sistema.compartilhadoPegar().then(receberCompartilhado).catch(() => {});
+    verificarAreaTransferencia();
+  }
   if (cfg.searxng !== 'off') prepararSearxng();
   // a pesquisa melhorada (se baixada) já fica pronta para a primeira pergunta
   embeddings.preCarregar().catch((e) => console.warn('[embeddings]', e));

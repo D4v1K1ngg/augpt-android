@@ -30,6 +30,8 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.ThinkingConfig
+import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
 import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 import com.google.ai.edge.litertlm.ExperimentalApi
@@ -617,6 +619,11 @@ class AuGPTNativo : Plugin() {
         val mensagem = call.getString("mensagem") ?: ""
         val temperatura = call.getDouble("temperatura") ?: 0.6
         val maxTokens = call.getInt("maxTokens", 1024) ?: 1024
+        val topK = (call.getInt("topK", 64) ?: 64).coerceAtLeast(1)
+        val topP = (call.getDouble("topP") ?: 0.95).coerceIn(0.0, 1.0)
+        val semente = call.getInt("semente", 0) ?: 0
+        val repeticao = call.getDouble("repeticao")
+        val pensar = call.getBoolean("pensar", false) ?: false
         val historico = call.getArray("historico")
         val imagens = call.getArray("imagens")?.let { a -> (0 until a.length()).map { a.getString(it).removePrefix("file://") } } ?: emptyList()
         if (imagens.isNotEmpty() && !visaoAtual) return call.reject("O modelo foi carregado sem a parte de visão. Recarregue com imagens ligadas.")
@@ -633,23 +640,27 @@ class AuGPTNativo : Plugin() {
             val config = ConversationConfig(
                 systemInstruction = Contents.of(sistema),
                 initialMessages = iniciais,
-                samplerConfig = SamplerConfig(topK = 64, topP = 0.95, temperature = temperatura),
+                samplerConfig = SamplerConfig(topK = topK, topP = topP, temperature = temperatura.coerceAtLeast(0.0), seed = semente),
                 maxOutputToken = maxTokens,
+                thinkingConfig = ThinkingConfig(enableThinking = pensar),
             )
             val conversa = m.createConversation(config)
             val texto = StringBuilder()
+            val pensamento = StringBuilder()
             try {
-                val fluxo = if (imagens.isEmpty()) conversa.sendMessageAsync(mensagem)
-                else conversa.sendMessageAsync(Contents.of(imagens.map { Content.ImageFile(it) } + Content.Text(mensagem)))
-                fluxo.collect { pedaco ->
+                val penalidade = repeticao?.takeIf { it > 0 && it != 1.0 }?.let { RepetitionPenaltyConfig(repetitionPenalty = it.toFloat()) }
+                val conteudo = if (imagens.isEmpty()) Contents.of(mensagem)
+                else Contents.of(imagens.map { Content.ImageFile(it) } + Content.Text(mensagem))
+                conversa.sendMessageAsync(conteudo, repetitionPenaltyConfig = penalidade).collect { pedaco ->
                     texto.append(pedaco.toString())
-                    notifyListeners("litertToken", JSObject().put("id", id).put("texto", texto.toString()))
+                    pedaco.channels.values.forEach { pensamento.append(it) }
+                    notifyListeners("litertToken", JSObject().put("id", id).put("texto", texto.toString()).put("pensamento", pensamento.toString()))
                 }
-                val r = JSObject().put("texto", texto.toString()).put("parado", false)
+                val r = JSObject().put("texto", texto.toString()).put("pensamento", pensamento.toString()).put("parado", false)
                 try { r.put("medida", infoParaJs(conversa.getBenchmarkInfo())) } catch (_: Throwable) {}
                 call.resolve(r)
             } catch (c: CancellationException) {
-                call.resolve(JSObject().put("texto", texto.toString()).put("parado", true))
+                call.resolve(JSObject().put("texto", texto.toString()).put("pensamento", pensamento.toString()).put("parado", true))
             } catch (t: Throwable) {
                 call.reject(t.message ?: t.toString())
             } finally {

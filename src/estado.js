@@ -25,6 +25,10 @@ const PADRAO = {
   searxngUrl: '',
   dadosMoveis: false, // baixar modelos fora do Wi-Fi
   tamanhoTexto: 'medio', // pequeno | medio | grande
+  geracao: {}, // ajustes finos por modelo (Ajustes → Geração): { id: { temperatura, topK, ... } }
+  pensar: false, // botão Think
+  segundoPlano: true, // continua respondendo com o app fora da tela
+  avisarPronta: true, // notificação quando a resposta termina fora da tela
   velocidades: {}, // tokens/s medidos por modelo neste aparelho: { id: { media, n } }
 };
 
@@ -34,6 +38,14 @@ export const salvarCfg = () => localStorage.setItem('augpt.cfg', JSON.stringify(
 
 export const todosModelos = () => [...MODELOS, ...cfg.extras];
 export const acharModelo = (id) => todosModelos().find((m) => m.id === id) || null;
+
+/** Valores padrão dos ajustes finos (null = o AuGPT escolhe por tarefa). */
+export function geracaoPadrao(m) {
+  const litert = m?.motor === 'litert';
+  return { sistema: '', temperatura: null, maxTokens: 0, topK: litert ? 64 : 40, topP: litert ? 0.95 : 0.9, minP: 0.05, repeticao: litert ? 1 : 1.05, semente: 0 };
+}
+/** Ajustes finos do modelo: os padrões com o que o usuário mudou. */
+export const geracaoDe = (m) => ({ ...geracaoPadrao(m), ...(cfg.geracao?.[m?.id] || {}) });
 export const modeloAtual = () => acharModelo(cfg.modelo);
 
 /** Estado da sessão (não salvo). */
@@ -69,6 +81,11 @@ export const ICONES = {
   clipe: '<svg viewBox="0 0 24 24"><path d="M21 11.5 12.6 20a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.6 7.5"/></svg>',
   imagem: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>',
   arquivo: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
+  ajustes: '<svg viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>',
+  sino: '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
+  lampada: '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>',
+  compartilhar: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>',
+  colar: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg>',
   raio: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   falar: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   copiar: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
@@ -78,7 +95,6 @@ export const ICONES = {
   voltar: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
   fechar: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
   lixo: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
-  lapis: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   chip: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>',
   modelos: '<svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/></svg>',
   lupa: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',

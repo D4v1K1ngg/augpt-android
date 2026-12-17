@@ -1,7 +1,9 @@
 /**
  * Ajustes em páginas: Modelos · Pesquisa · Voz e áudio · Aparência · Avançado · Sobre.
  */
-import { $, cfg, salvarCfg, todosModelos, acharModelo, estado, aviso, gb, ICONES, ouvir as ouvirEvento, avisar, VERSAO_WEB } from '../estado.js';
+import { $, cfg, salvarCfg, todosModelos, acharModelo, estado, aviso, gb, ICONES, ouvir as ouvirEvento, avisar, VERSAO_WEB, geracaoDe, geracaoPadrao } from '../estado.js';
+import { Sistema, nativo as sistemaNativo } from '../sistema.js';
+import { Nativo } from '../nativo.js';
 import { esc } from '../md.js';
 import { modeloDaUrl } from '../modelos.js';
 import * as motor from '../motor.js';
@@ -48,10 +50,12 @@ const velocidade = (id) => (cfg.velocidades[id]?.media ? `${cfg.velocidades[id].
 
 const SECOES = [
   ['modelos', 'Modelos', 'Baixar, importar e escolher', ICONES.modelos],
+  ['geracao', 'Geração', 'Temperatura, top-k, instruções… por modelo', ICONES.ajustes || ICONES.engrenagem],
   ['pesquisa', 'Pesquisa', 'Profundidade e SearXNG', ICONES.lupa],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
   ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
   ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
+  ['segundo', 'Segundo plano', 'Notificações e continuar fora da tela', ICONES.sino || ICONES.info],
   ['avancado', 'Avançado', 'GPU, MTP, núcleos e memória', ICONES.engrenagem],
   ['sobre', 'Sobre', 'Versão, aparelho e dados', ICONES.info],
 ];
@@ -410,6 +414,98 @@ const paginaAvancado = {
 };
 
 
+
+/* ------------------------------ geração (ajustes finos por modelo) ------------------------------ */
+
+const fmt = (v, casas = 2) => Number(v).toFixed(casas).replace('.', ',');
+
+export const paginaGeracao = {
+  titulo: 'Geração',
+  modelo: null,
+  async desenhar(el) {
+    const baixados = [];
+    for (const m of todosModelos()) if (await motor.baixado(m)) baixados.push(m);
+    const lista = baixados.length ? baixados : todosModelos();
+    const id = lista.some((m) => m.id === paginaGeracao.modelo) ? paginaGeracao.modelo : (lista.find((m) => m.id === cfg.modelo) || lista[0]).id;
+    paginaGeracao.modelo = id;
+    const m = acharModelo(id);
+    const g = geracaoDe(m);
+    const litert = m.motor === 'litert';
+    const deslizar = (campoId, rotulo, dica, min, max, passo, valor, mostrar) => `
+      <div class="campo coluna"><label>${rotulo} <b class="valor" id="v_${campoId}">${mostrar(valor)}</b>${dica ? `<small>${dica}</small>` : ''}</label>
+      <input type="range" class="deslizar" data-g="${campoId}" min="${min}" max="${max}" step="${passo}" value="${valor}"></div>`;
+    el.innerHTML = `
+      ${campo('Modelo', 'Cada modelo guarda os seus ajustes', `<select id="gModelo" class="seletor-campo">${lista.map((x) => `<option value="${x.id}" ${x.id === id ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select>`)}
+      <h3>Instruções</h3>
+      <div class="campo coluna"><label>Instrução de sistema<small>Vale em todas as respostas deste modelo. Ex.: "Responda curto", "Me chame de Davi", "Use exemplos de PC gamer".</small></label>
+      <textarea id="gSistema" class="caixa-texto" rows="3" placeholder="(vazio)">${esc(g.sistema || '')}</textarea></div>
+      <h3>Criatividade</h3>
+      ${campo('Temperatura automática', 'O AuGPT escolhe por tarefa: mais baixa na pesquisa, mais alta na conversa', chave('gTempAuto', g.temperatura == null))}
+      ${g.temperatura == null ? '' : deslizar('temperatura', 'Temperatura', 'Baixa = mais exato e repetível · Alta = mais variado e criativo', 0, 2, 0.05, g.temperatura, (v) => fmt(v))}
+      ${deslizar('topK', 'Top-K', 'Quantas palavras candidatas o modelo considera a cada passo', 1, 100, 1, g.topK, (v) => String(v))}
+      ${deslizar('topP', 'Top-P', 'Corta as palavras improváveis: menor = mais focado', 0.1, 1, 0.01, g.topP, (v) => fmt(v))}
+      ${litert ? '' : deslizar('minP', 'Min-P', 'Descarta palavras com chance menor que essa fração da melhor (só .gguf)', 0, 0.3, 0.01, g.minP, (v) => fmt(v))}
+      ${deslizar('repeticao', 'Penalidade de repetição', '1,00 = desligada · acima disso evita repetir frases', 1, 1.5, 0.01, g.repeticao, (v) => fmt(v))}
+      <h3>Tamanho e reprodução</h3>
+      ${campo('Tamanho máximo da resposta', 'Em tokens (~¾ de palavra). Auto: o AuGPT decide por tarefa', segmentado('gMax', [[0, 'Auto'], [512, '512'], [1024, '1k'], [2048, '2k'], [4096, '4k']], g.maxTokens || 0))}
+      ${campo('Semente', '0 = aleatória. Um número fixo repete a mesma resposta para a mesma pergunta', `<input id="gSemente" class="numero" type="number" min="0" max="2147483647" value="${g.semente || 0}">`)}
+      <p class="sx-nota">Esses ajustes valem para a resposta final. As etapas internas da pesquisa (planejar e conferir) usam valores fixos e baixos para não errar.</p>
+      <button class="botao pequeno secundario" id="gPadrao" type="button">Restaurar padrão deste modelo</button>`;
+
+    const salvar = (mudar) => {
+      cfg.geracao = cfg.geracao || {};
+      cfg.geracao[id] = { ...(cfg.geracao[id] || {}), ...mudar };
+      salvarCfg();
+    };
+    $('gModelo').onchange = (e) => { paginaGeracao.modelo = e.target.value; redesenharFolha(); };
+    $('gSistema').onchange = (e) => salvar({ sistema: e.target.value });
+    $('gTempAuto').onchange = (e) => { salvar({ temperatura: e.target.checked ? null : 0.7 }); redesenharFolha(); };
+    $('gSemente').onchange = (e) => salvar({ semente: Math.max(0, Math.floor(Number(e.target.value) || 0)) });
+    el.querySelectorAll('.deslizar').forEach((r) => {
+      const c = r.dataset.g;
+      r.oninput = () => { $(`v_${c}`).textContent = c === 'topK' ? r.value : fmt(r.value); };
+      r.onchange = () => salvar({ [c]: Number(r.value) });
+    });
+    el.querySelector('[data-campo="gMax"]').onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      salvar({ maxTokens: Number(b.dataset.v) });
+      el.querySelectorAll('[data-campo="gMax"] button').forEach((x) => x.classList.toggle('sel', x === b));
+    };
+    $('gPadrao').onclick = () => {
+      if (cfg.geracao) delete cfg.geracao[id];
+      salvarCfg();
+      aviso(`Padrões do ${m.nome} restaurados`);
+      redesenharFolha();
+    };
+  },
+};
+
+/* ------------------------------ segundo plano ------------------------------ */
+
+const paginaSegundo = {
+  titulo: 'Segundo plano',
+  async desenhar(el) {
+    const st = sistemaNativo ? await Sistema.notificacoesEstado().catch(() => ({ permitido: false })) : { permitido: true };
+    el.innerHTML = `
+      ${campo('Continuar fora da tela', 'Se você sair do app ou apagar a tela no meio da resposta, o AuGPT termina mesmo assim (mostra uma notificação enquanto trabalha)', chave('chSegundo', cfg.segundoPlano !== false))}
+      ${campo('Avisar quando ficar pronta', 'Notificação com o começo da resposta, se o app estiver fora da tela', chave('chAvisar', cfg.avisarPronta !== false))}
+      <div class="cartao-modelo"><div class="cab"><strong>Notificações do Android</strong>${st.permitido ? '<span class="selo">permitidas</span>' : '<span class="selo cpu">bloqueadas</span>'}</div>
+      <p>${st.permitido ? 'Tudo certo.' : 'Sem permissão, o AuGPT continua respondendo, mas o Android esconde os avisos.'}</p>
+      ${st.permitido ? '' : '<button class="botao pequeno" id="pedirNotif" type="button">Permitir notificações</button>'}</div>`;
+    $('chSegundo').onchange = (e) => { cfg.segundoPlano = e.target.checked; salvarCfg(); };
+    $('chAvisar').onchange = (e) => { cfg.avisarPronta = e.target.checked; salvarCfg(); };
+    $('pedirNotif')?.addEventListener('click', async () => {
+      const r = await Sistema.notificacoesPedir().catch(() => ({ permitido: false }));
+      if (!r.permitido) {
+        aviso('O Android não deixou. Abrindo as configurações do app…', 4000);
+        await Nativo.abrirConfiguracoesDoApp().catch(() => {});
+      }
+      redesenharFolha();
+    });
+  },
+};
+
 /* ------------------------------ teste de velocidade ------------------------------ */
 
 const num = (v, casas = 1) => (v > 0 ? v.toFixed(casas).replace('.', ',') : '—');
@@ -517,5 +613,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, sobre: paginaSobre };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, segundo: paginaSegundo, sobre: paginaSobre };
 export { memoriaNecessaria };

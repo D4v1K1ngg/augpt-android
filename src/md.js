@@ -7,11 +7,8 @@ function inline(t, fontes) {
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
-  // citações [1] viram bolinhas que abrem a fonte
-  s = s.replace(/\[(\d{1,2})\]/g, (m, n) => {
-    const f = fontes?.find((x) => x.n === Number(n));
-    return f ? `<a class="cita" href="${esc(f.url)}" target="_blank" rel="noopener" title="${esc(f.site)}">${n}</a>` : m;
-  });
+  // citações [1], [1][2], [1, 2] saem do texto: as fontes ficam nos cartões embaixo da resposta
+  s = s.replace(/\s*\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\](?:\s*\[\d{1,2}(?:\s*[,;]\s*\d{1,2})*\])*/g, '');
   return s;
 }
 

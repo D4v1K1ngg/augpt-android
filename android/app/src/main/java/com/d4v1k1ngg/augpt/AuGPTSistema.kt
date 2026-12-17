@@ -1,0 +1,241 @@
+package com.d4v1k1ngg.augpt
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import com.getcapacitor.annotation.Permission
+import com.getcapacitor.annotation.PermissionCallback
+import java.io.File
+
+/**
+ * O AuGPT com o resto do Android:
+ *  - área de transferência: saber se tem algo copiado (sem ler, então sem o aviso "colou") e ler quando o usuário pede;
+ *  - compartilhar: receber texto/link/imagem/arquivo de outros apps e mandar respostas para outros apps;
+ *  - segundo plano: serviço com notificação enquanto o AuGPT responde, e aviso quando a resposta fica pronta.
+ */
+@CapacitorPlugin(
+    name = "AuGPTSistema",
+    permissions = [Permission(alias = "notificacoes", strings = [Manifest.permission.POST_NOTIFICATIONS])],
+)
+class AuGPTSistema : Plugin() {
+
+    override fun load() {
+        criarCanais(context)
+        activity?.intent?.let { receber(it) }
+    }
+
+    override fun handleOnNewIntent(intent: Intent) {
+        super.handleOnNewIntent(intent)
+        receber(intent)
+    }
+
+    /* ------------------------------ área de transferência ------------------------------ */
+
+    private val clip get() = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+
+    /** Só a descrição (tipo e quando): não lê o conteúdo, então o Android não mostra "AuGPT colou". */
+    @PluginMethod
+    fun areaInfo(call: PluginCall) {
+        val d: ClipDescription? = try { clip.primaryClipDescription } catch (_: Throwable) { null }
+        if (d == null || !clip.hasPrimaryClip()) return call.resolve(JSObject().put("tem", false))
+        val tipo = when {
+            d.hasMimeType("image/*") -> "imagem"
+            d.hasMimeType("text/*") -> "texto"
+            else -> "outro"
+        }
+        val quando = if (Build.VERSION.SDK_INT >= 26) d.timestamp else 0L
+        call.resolve(JSObject().put("tem", true).put("tipo", tipo).put("quando", quando).put("rotulo", d.label?.toString() ?: ""))
+    }
+
+    /** Lê o que foi copiado: { texto } ou { arquivo, nome, mime } (imagem salva no cache). */
+    @PluginMethod
+    fun areaLer(call: PluginCall) {
+        val c = try { clip.primaryClip } catch (_: Throwable) { null }
+        val item = c?.takeIf { it.itemCount > 0 }?.getItemAt(0) ?: return call.reject("A área de transferência está vazia.")
+        val uri = item.uri
+        if (uri != null) {
+            val mime = context.contentResolver.getType(uri) ?: ""
+            if (mime.startsWith("image/") || mime.isEmpty()) {
+                val f = copiarParaCache(uri, "copiado", "imagem-copiada")
+                if (f != null) return call.resolve(JSObject().put("arquivo", f.first.absolutePath).put("nome", f.second).put("mime", mime.ifEmpty { "image/png" }))
+            }
+        }
+        val texto = item.coerceToText(context)?.toString() ?: ""
+        if (texto.isBlank()) return call.reject("Não consegui ler o que foi copiado.")
+        call.resolve(JSObject().put("texto", texto))
+    }
+
+    /* ------------------------------ compartilhar ------------------------------ */
+
+    private var pendente: JSObject? = null
+
+    private fun receber(intent: Intent) {
+        val acao = intent.action
+        if (acao != Intent.ACTION_SEND && acao != Intent.ACTION_SEND_MULTIPLE) return
+        val r = JSObject()
+        val texto = listOfNotNull(intent.getStringExtra(Intent.EXTRA_SUBJECT), intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+            .filter { it.isNotBlank() }.distinct().joinToString("\n")
+        if (texto.isNotBlank()) r.put("texto", texto)
+        val uris = mutableListOf<Uri>()
+        if (acao == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            (intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { uris.add(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+        }
+        val arquivos = JSArray()
+        for ((i, u) in uris.take(8).withIndex()) {
+            val f = copiarParaCache(u, "compartilhado", "arquivo-$i") ?: continue
+            arquivos.put(JSObject().put("caminho", f.first.absolutePath).put("nome", f.second).put("mime", context.contentResolver.getType(u) ?: intent.type ?: ""))
+        }
+        if (arquivos.length() > 0) r.put("arquivos", arquivos)
+        // não processa de novo ao recriar a tela
+        intent.action = null
+        if (r.length() == 0) return
+        pendente = r
+        notifyListeners("compartilhado", r, true)
+    }
+
+    /** O que outro app mandou para o AuGPT (uma vez só). */
+    @PluginMethod
+    fun compartilhadoPegar(call: PluginCall) {
+        val p = pendente
+        pendente = null
+        call.resolve(p ?: JSObject())
+    }
+
+    /** Abre o menu de compartilhar do Android com um texto. */
+    @PluginMethod
+    fun compartilharTexto(call: PluginCall) {
+        val texto = call.getString("texto") ?: return call.reject("texto vazio")
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, texto)
+        call.getString("titulo")?.let { i.putExtra(Intent.EXTRA_SUBJECT, it) }
+        activity.startActivity(Intent.createChooser(i, "Compartilhar resposta").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        call.resolve()
+    }
+
+    private fun nomeDe(u: Uri): String? = try {
+        context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (_: Throwable) { null }
+
+    private fun copiarParaCache(u: Uri, pasta: String, padrao: String): Pair<File, String>? = try {
+        var nome = (nomeDe(u) ?: u.lastPathSegment ?: padrao).substringAfterLast('/').replace(Regex("[^\\p{L}\\p{N} ._()-]"), "_").take(120)
+        if (!nome.contains('.')) {
+            val mime = context.contentResolver.getType(u) ?: ""
+            nome += when {
+                mime.startsWith("image/") -> "." + mime.substringAfter('/').substringBefore('+')
+                mime == "application/pdf" -> ".pdf"
+                mime.startsWith("text/") -> ".txt"
+                else -> ""
+            }
+        }
+        val dir = File(context.cacheDir, pasta).apply { mkdirs() }
+        val f = File(dir, "${System.currentTimeMillis()}-$nome")
+        context.contentResolver.openInputStream(u)?.use { ent -> f.outputStream().use { ent.copyTo(it) } } ?: throw IllegalStateException()
+        f to nome
+    } catch (_: Throwable) { null }
+
+    /* ------------------------------ segundo plano e notificações ------------------------------ */
+
+    @PluginMethod
+    fun notificacoesEstado(call: PluginCall) {
+        call.resolve(JSObject().put("permitido", podeNotificar()))
+    }
+
+    @PluginMethod
+    fun notificacoesPedir(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < 33 || podeNotificar()) return call.resolve(JSObject().put("permitido", podeNotificar()))
+        requestPermissionForAlias("notificacoes", call, "retornoNotificacoes")
+    }
+
+    @PermissionCallback
+    private fun retornoNotificacoes(call: PluginCall) {
+        call.resolve(JSObject().put("permitido", podeNotificar()))
+    }
+
+    private fun podeNotificar(): Boolean =
+        NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+
+    /** Liga o serviço que mantém o AuGPT vivo enquanto responde fora da tela. */
+    @PluginMethod
+    fun segundoPlanoIniciar(call: PluginCall) {
+        val i = Intent(context, ServicoResposta::class.java).putExtra("texto", call.getString("texto") ?: "Respondendo…")
+        try {
+            ContextCompat.startForegroundService(context, i)
+            call.resolve()
+        } catch (t: Throwable) {
+            call.reject(t.message ?: t.toString())
+        }
+    }
+
+    @PluginMethod
+    fun segundoPlanoAtualizar(call: PluginCall) {
+        ServicoResposta.atualizar(context, call.getString("texto") ?: "")
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun segundoPlanoParar(call: PluginCall) {
+        context.stopService(Intent(context, ServicoResposta::class.java))
+        call.resolve()
+    }
+
+    /** Notificação comum (ex.: "resposta pronta"); tocar abre o app. */
+    @PluginMethod
+    fun notificar(call: PluginCall) {
+        if (!podeNotificar()) return call.resolve(JSObject().put("enviada", false))
+        val n = NotificationCompat.Builder(context, CANAL_PRONTA)
+            .setSmallIcon(R.drawable.ic_notificacao)
+            .setContentTitle(call.getString("titulo") ?: "AuGPT")
+            .setContentText(call.getString("texto") ?: "")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(call.getString("texto") ?: ""))
+            .setContentIntent(abrirApp(context))
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        try { NotificationManagerCompat.from(context).notify(2, n) } catch (_: SecurityException) {}
+        call.resolve(JSObject().put("enviada", true))
+    }
+
+    companion object {
+        const val CANAL_TRABALHO = "trabalhando"
+        const val CANAL_PRONTA = "respostas"
+
+        fun criarCanais(ctx: Context) {
+            if (Build.VERSION.SDK_INT < 26) return
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CANAL_TRABALHO, "AuGPT trabalhando", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "Aparece enquanto o AuGPT pesquisa ou escreve com o app fora da tela"
+                setShowBadge(false)
+            })
+            nm.createNotificationChannel(NotificationChannel(CANAL_PRONTA, "Respostas prontas", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Avisa quando uma resposta termina com o app fora da tela"
+            })
+        }
+
+        fun abrirApp(ctx: Context): PendingIntent {
+            val i = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            return PendingIntent.getActivity(ctx, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        }
+    }
+}

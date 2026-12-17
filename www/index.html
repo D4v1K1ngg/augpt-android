@@ -44,11 +44,17 @@
       <div id="menuAnexo" class="menu-modo" hidden>
         <button type="button" data-anexo="imagem"><b>Foto ou imagem</b><small>Da galeria ou da câmera · só modelos que veem imagens</small></button>
         <button type="button" data-anexo="arquivo"><b>Arquivo</b><small>PDF, Word (.docx), texto, CSV… · todos os modelos</small></button>
+        <button type="button" data-anexo="colar"><b>Colar o que copiei</b><small>Texto ou imagem da área de transferência</small></button>
       </div>
       <div id="anexosBarra" class="anexos-barra" hidden></div>
+      <div id="chipColar" class="chip-colar" hidden>
+        <button id="colarAgora" type="button"></button>
+        <button id="colarFechar" type="button" aria-label="Dispensar">×</button>
+      </div>
       <div class="linha-modo">
         <button id="btnModo" class="pilula" type="button"></button>
-        <span id="dica" class="dica"></span>
+        <button id="btnPensar" class="pilula" type="button"></button>
+        <span class="espaco"></span>
       </div>
       <div class="caixa">
         <button class="icone redondo" id="btnAnexo" type="button" aria-label="Anexar">

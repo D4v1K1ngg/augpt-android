@@ -286,9 +286,23 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [] } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {} } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
-  const comResumo = (sis) => (resumo ? `${sis}\n\nResumo da conversa até aqui (o usuário pode se referir a isso):\n${resumo}` : sis);
+  const comResumo = (sis) => {
+    let t = sis;
+    if (geracao.sistema?.trim()) t += `\n\nInstruções do usuário (siga sempre):\n${geracao.sistema.trim()}`;
+    if (resumo) t += `\n\nResumo da conversa até aqui (o usuário pode se referir a isso):\n${resumo}`;
+    return t;
+  };
+  // ajustes do usuário (Ajustes → Geração) valem para a resposta final; o planejador e a conferência ficam como estão
+  const final = (base) => ({
+    ...base,
+    temperatura: geracao.temperatura ?? base.temperatura,
+    maxTokens: geracao.maxTokens || base.maxTokens,
+    pensar,
+    amostra: geracao,
+    aoPensamento: ui.pensamento,
+  });
   // quanto da conversa entrou na resposta, para a tela avisar quando o começo já não cabe
   const uso = { lembra: 0, tokens: 0 };
   const hist = (sis, saida, turnos = 6, porMensagem = 1200) => {
@@ -310,7 +324,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     const sis = comResumo(imagens.length && !doc.bloco ? VISAO : DOCUMENTOS(doc.bloco, imagens.length));
     const r = await conversar(
       [{ role: 'system', content: sis }, ...hist(sis, 1500, 4, 900), { role: 'user', content: pergunta || (imagens.length ? 'Descreva a imagem.' : 'Resuma o arquivo.') }],
-      { maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto, imagens },
+      final({ maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto, imagens }),
     );
     return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, uso, tipo: 'anexo' };
   }
@@ -323,7 +337,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     const sis = comResumo(CONVERSA);
     const r = await conversar(
       [{ role: 'system', content: sis }, ...hist(sis, 1200), { role: 'user', content: pergunta }],
-      { maxTokens: 1200, temperatura: 0.7, aoToken: ui.texto },
+      final({ maxTokens: 1200, temperatura: 0.7, aoToken: ui.texto }),
     );
     return { ...r, fontes: [], uso };
   }
@@ -338,7 +352,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     const sis = comResumo(`${CONVERSA}\nA busca na internet não devolveu nada agora (sem conexão ou buscadores bloqueados). Avise isso em uma frase e responda com o que você sabe, deixando claro o que pode estar desatualizado.`);
     const r = await conversar(
       [{ role: 'system', content: sis }, ...hist(sis, 1000), { role: 'user', content: pergunta }],
-      { maxTokens: 1000, temperatura: 0.6, aoToken: ui.texto },
+      final({ maxTokens: 1000, temperatura: 0.6, aoToken: ui.texto }),
     );
     return { ...r, fontes: [], uso };
   }
@@ -373,7 +387,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   const sis = comResumo(ESCRITOR(blocoFontes, tipo));
   const r = await conversar(
     [{ role: 'system', content: sis }, ...hist(sis, 1500, 2, 800), { role: 'user', content: pergunta }],
-    { maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto },
+    final({ maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto }),
   );
   return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo, uso };
 }

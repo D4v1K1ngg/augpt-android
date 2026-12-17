@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // plugin próprio do AuGPT (Termux + LiteRT-LM); precisa ser registrado antes do super.onCreate
         registerPlugin(AuGPTNativo.class);
+        registerPlugin(AuGPTSistema.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
     }
