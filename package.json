@@ -17,6 +17,7 @@
     "@capacitor/core": "^9.2.0",
     "@capacitor/file-transfer": "^3.0.1",
     "@capacitor/filesystem": "^9.0.0",
+    "@huggingface/tokenizers": "^0.2.0",
     "llama-cpp-capacitor": "0.1.5"
   },
   "devDependencies": {

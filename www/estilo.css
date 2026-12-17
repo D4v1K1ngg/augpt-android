@@ -281,3 +281,4 @@ html[data-texto="grande"] .resposta, html[data-texto="grande"] .balao { font-siz
 .folha-corpo { top: 0; max-height: none; border-radius: 0; border-top: 0; padding-top: calc(10px + var(--topo-seg)); animation: sobe .22s ease-out; }
 .folha-alca { display: none; }
 .folha-topo { top: calc(-10px - var(--topo-seg)); padding-top: calc(10px + var(--topo-seg)); margin-top: calc(-10px - var(--topo-seg)); }
+.passo > div { min-width: 0; }

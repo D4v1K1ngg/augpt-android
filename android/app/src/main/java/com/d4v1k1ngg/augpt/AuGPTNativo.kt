@@ -311,6 +311,55 @@ class AuGPTNativo : Plugin() {
         }
     }
 
+    /* ------------------------------ EmbeddingGemma (escolha dos trechos da pesquisa) ------------------------------ */
+
+    private var embed: Embeddings? = null
+    private fun pastaEmbed() = File(context.getExternalFilesDir(null), "pesquisa/embeddinggemma")
+
+    @PluginMethod
+    fun embedCarregar(call: PluginCall) {
+        escopo.launch {
+            try {
+                val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
+                val t0 = System.currentTimeMillis()
+                e.carregar(call.getInt("threads", 4) ?: 4)
+                call.resolve(JSObject().put("ms", System.currentTimeMillis() - t0))
+            } catch (t: Throwable) {
+                embed = null
+                call.reject("Não foi possível carregar o EmbeddingGemma: ${t.message}")
+            }
+        }
+    }
+
+    /** { consulta: [ids], textos: [[ids], ...] } → { notas: [cosseno, ...] } */
+    @PluginMethod
+    fun embedPontuar(call: PluginCall) {
+        val consulta = call.getArray("consulta") ?: return call.reject("sem consulta")
+        val textos = call.getArray("textos") ?: return call.reject("sem textos")
+        val q = LongArray(consulta.length()) { consulta.getLong(it) }
+        val lista = (0 until textos.length()).map { i -> val a = textos.getJSONArray(i); LongArray(a.length()) { a.getLong(it) } }
+        escopo.launch {
+            try {
+                val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
+                e.carregar(4)
+                val t0 = System.currentTimeMillis()
+                val notas = e.pontuar(q, lista)
+                val arr = com.getcapacitor.JSArray()
+                for (n in notas) arr.put(n.toDouble())
+                call.resolve(JSObject().put("notas", arr).put("ms", System.currentTimeMillis() - t0))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    @PluginMethod
+    fun embedLiberar(call: PluginCall) {
+        embed?.liberar()
+        embed = null
+        call.resolve()
+    }
+
     /* ------------------------------ voz Supertonic ------------------------------ */
 
     private var voz: Supertonic? = null
@@ -541,6 +590,7 @@ class AuGPTNativo : Plugin() {
     override fun handleOnDestroy() {
         pararFala()
         voz?.liberar()
+        embed?.liberar()
         liberarMotor()
         super.handleOnDestroy()
     }

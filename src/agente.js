@@ -1,19 +1,48 @@
 /**
- * O agente do AuGPT Android: entender → (pesquisar → ler) → escrever.
- * Versão enxuta do motor de pesquisa do desktop, pensada para um modelo de 4–8B rodando no celular.
+ * O agente do AuGPT Android: entender → buscar → ler → escolher os trechos → conferir → (2ª rodada) → escrever.
+ *
+ * Trazido do AuGPT desktop (src/agent), em versão para um modelo de 2–8B no celular:
+ *  - o TIPO do pedido decide por regra de código, não pelo modelo (tipo-de-pedido.js: "o 7B classifica
+ *    diferente a cada execução"); aqui: novidade, produto, guia, explicação ou livre;
+ *  - as consultas seguem o tipo (novidade: o ano, notícia/patch notes/roadmap e Reddit);
+ *  - os trechos das páginas são escolhidos pelo sentido com o EmbeddingGemma, como no desktop
+ *    (embed-paginas.js), e páginas fora do assunto caem (mesma margem de 0,25 da melhor);
+ *  - antes de escrever, o modelo confere se as fontes respondem; se não, uma 2ª rodada mirada no que falta.
  */
 import { conversar } from './motor.js';
-import { buscar, escolher, ler, dominio } from './pesquisa.js';
+import { buscar, escolher, ler, dominio, notasPorPalavras } from './pesquisa.js';
+import * as embeddings from './embeddings.js';
 
-const hoje = () => new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const agora = () => new Date();
+const hoje = () => agora().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
 export const PROFUNDIDADE = {
-  rapida: { nome: 'Rápida', paginas: 3, porPagina: 1700, consultas: 2 },
-  normal: { nome: 'Normal', paginas: 5, porPagina: 1500, consultas: 3 },
-  funda: { nome: 'Funda', paginas: 8, porPagina: 1300, consultas: 3 },
+  rapida: { nome: 'Rápida', paginas: 3, porPagina: 1500, consultas: 2, rodadas: 1 },
+  normal: { nome: 'Normal', paginas: 5, porPagina: 1300, consultas: 3, rodadas: 2 },
+  funda: { nome: 'Funda', paginas: 8, porPagina: 1100, consultas: 4, rodadas: 2 },
 };
 
-/** Últimas trocas da conversa, cortadas para não estourar o contexto. */
+const sem = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+/* ------------------------------ tipo do pedido (regra de código) ------------------------------ */
+
+const MESES = 'janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro';
+const NOVIDADE = new RegExp(`\\b(novidades?|lancament\\w*|lanca(r|ra|m)?|vai (sair|lancar|chegar|ter|vir)|vao (sair|chegar|lancar)|quando (sai|chega|lanca|vai)|proxim[oa]s?|futur\\w*|em breve|roadmap|patch\\w*|atualizac\\w*|update\\w*|noticias?|hoje|ontem|essa semana|esta semana|este mes|esse mes|${MESES}|anunci\\w*|rumor\\w*|vazament\\w*|leaks?|temporada|season|evento|202\\d)\\b`);
+const EXPLICACAO = /^(por que|porque|pq|como funciona|como funcionam|o que (e|sao|significa)|quem (e|foi)|explique|explica|me explica|qual a diferenca entre|diferenca entre|para que serve|pra que serve|de onde vem)\b|\b(como funciona|o que significa|para que serve)\b/;
+const ESCOLHA = /\b(melhor(es)?(?! (forma|maneira|jeito|modo|hora)\b)|top \d+|qual (comprar|escolher|pegar)|recomend\w*|indica\w*|compar\w*|versus|vs|vale (mais )?a pena|qual (e )?(o |a )?melhor|custo ?beneficio|preco|precos|quanto custa|onde comprar|ficha tecnica|especificac\w+)\b/;
+const GUIA = /\b(taticas?|estrategias?|dicas?|tutorial|guia|passo a passo|macetes?|truques?|como (melhorar|jogar|ganhar|treinar|aprender|fazer|configurar))\b/;
+
+export function tipoDoPedido(texto) {
+  const t = sem(texto);
+  if (EXPLICACAO.test(t) && !NOVIDADE.test(t)) return 'explicacao';
+  if (NOVIDADE.test(t)) return 'novidade';
+  if (ESCOLHA.test(t)) return 'produto';
+  if (GUIA.test(t)) return 'guia';
+  return 'livre';
+}
+
+/* ------------------------------ histórico ------------------------------ */
+
 function historicoCurto(historico, turnos = 4, porMensagem = 1200) {
   return historico
     .filter((m) => m.role === 'user' || m.role === 'assistant')
@@ -21,74 +50,214 @@ function historicoCurto(historico, turnos = 4, porMensagem = 1200) {
     .map((m) => ({ role: m.role, content: String(m.content).slice(0, porMensagem) }));
 }
 
-/* ------------------------------ 1. entender ------------------------------ */
-
-const PLANEJADOR = (n) => `Você é o planejador do AuGPT, um assistente de pesquisa. Hoje é ${hoje()}.
-Decida se a ÚLTIMA mensagem do usuário precisa de pesquisa na internet.
-Precisa: fatos atuais, notícias, preços, produtos, especificações, comparativos, opiniões de usuários, pessoas, lugares, clima, qualquer coisa que possa ter mudado ou que você não saiba com certeza.
-Não precisa: conversa casual, cumprimentos, contas, escrita criativa, tradução, explicação de conceitos estáveis.
-Se precisar, escreva de 1 a ${n} consultas curtas, como alguém digitaria num buscador. Use o contexto da conversa para resolver "ele", "esse", "e o outro?".
-Para produtos ("melhor X", "X vale a pena", "X ou Y") inclua uma consulta terminando em "reddit" (em inglês) e outra pela ficha técnica.
-Responda SOMENTE com JSON, sem mais nada: {"pesquisar": true, "consultas": ["...", "..."]}`;
-
 function lerJson(t) {
   const m = String(t).match(/\{[\s\S]*\}/);
   if (!m) return null;
   try { return JSON.parse(m[0]); } catch { return null; }
 }
 
-const PARECE_PESQUISA = /\b(melhor|melhores|pre[cç]o|quanto custa|vale a pena|comparar|compara|versus|vs\.?|not[ií]cia|hoje|agora|atual|lan[cç]amento|review|an[aá]lise|especifica|ficha t[eé]cnica|onde comprar|clima|previs[aã]o|quem [eé]|quando|202\d)\b/i;
+/* ------------------------------ 1. entender ------------------------------ */
 
-export async function planejar(pergunta, historico, modo, prof) {
+const DICA_DO_TIPO = {
+  novidade: (ano) => `É uma pergunta sobre NOVIDADES/FUTURO. Escreva consultas de notícia, com o ano (${ano}${/dezembro/.test(sem(hoje())) ? ` ou ${ano + 1}` : ''}): uma em português, uma em inglês com termos como "patch notes", "roadmap", "announcement" ou "leak", e uma terminando em "reddit". Não busque catálogos ou bases de dados de itens.`,
+  produto: () => 'É uma ESCOLHA DE PRODUTO. Inclua uma consulta pela ficha técnica/review e outra terminando em "reddit" (em inglês), com o uso que o usuário disse.',
+  guia: () => 'É um pedido de GUIA/DICAS. Inclua uma consulta em inglês com "guide" ou "tips" e outra terminando em "reddit".',
+  explicacao: () => 'É um pedido de EXPLICAÇÃO. 1 ou 2 consultas diretas bastam (enciclopédias e sites de referência são bons).',
+  livre: () => '',
+};
+
+const PLANEJADOR = (n, tipo) => `Você é o planejador do AuGPT, um assistente de pesquisa. Hoje é ${hoje()}.
+Decida se a ÚLTIMA mensagem do usuário precisa de pesquisa na internet.
+Precisa: fatos atuais, notícias, lançamentos, preços, produtos, especificações, comparativos, opiniões de usuários, pessoas, lugares, clima, qualquer coisa que possa ter mudado ou que você não saiba com certeza.
+Não precisa: conversa casual, cumprimentos, contas, escrita criativa, tradução, explicação de conceitos estáveis.
+Se precisar, escreva de 1 a ${n} consultas curtas e DIFERENTES entre si (ângulos diferentes, não a mesma frase reescrita), como alguém digitaria num buscador. Use o contexto da conversa para resolver "ele", "esse", "e o outro?".
+${DICA_DO_TIPO[tipo](agora().getFullYear())}
+Responda SOMENTE com JSON, sem mais nada: {"pesquisar": true, "consultas": ["...", "..."]}`;
+
+const PARECE_PESQUISA = /\b(melhor|melhores|preco|quanto custa|vale a pena|comparar|versus|vs|noticia|hoje|agora|atual|lancament\w*|review|especifica\w*|onde comprar|clima|previsao|quem e|quando|202\d)\b/;
+
+export async function planejar(pergunta, historico, modo, prof, tipo) {
   if (modo === 'nunca') return { pesquisar: false, consultas: [] };
   let plano = null;
   try {
     const { texto } = await conversar(
-      [{ role: 'system', content: PLANEJADOR(prof.consultas) }, ...historicoCurto(historico, 2, 500), { role: 'user', content: pergunta }],
-      { maxTokens: 160, temperatura: 0.2 },
+      [{ role: 'system', content: PLANEJADOR(prof.consultas, tipo) }, ...historicoCurto(historico, 2, 500), { role: 'user', content: pergunta }],
+      { maxTokens: 200, temperatura: 0.2 },
     );
     plano = lerJson(texto);
   } catch (e) {
     console.warn('[agente] planejador falhou', e);
   }
-  const consultas = (Array.isArray(plano?.consultas) ? plano.consultas : [])
-    .map((c) => String(c).trim())
-    .filter((c) => c.length > 2)
-    .slice(0, prof.consultas);
-  let pesquisar = plano ? !!plano.pesquisar : PARECE_PESQUISA.test(pergunta);
-  if (modo === 'sempre') pesquisar = true;
-  if (pesquisar && !consultas.length) consultas.push(pergunta.slice(0, 120));
-  return { pesquisar, consultas };
+  let consultas = (Array.isArray(plano?.consultas) ? plano.consultas : []).map((c) => String(c).trim()).filter((c) => c.length > 2);
+  let pesquisar = plano ? !!plano.pesquisar : PARECE_PESQUISA.test(sem(pergunta));
+  if (modo === 'sempre' || tipo === 'novidade') pesquisar = true;
+  if (!pesquisar) return { pesquisar: false, consultas: [] };
+  if (!consultas.length) consultas.push(pergunta.slice(0, 120));
+
+  // o que o tipo pede e o modelo pequeno às vezes esquece
+  const ano = agora().getFullYear();
+  if (tipo === 'novidade' && !consultas.some((c) => /\b20\d\d\b/.test(c))) consultas[0] = `${consultas[0]} ${ano}`;
+  if (['novidade', 'produto', 'guia'].includes(tipo) && !consultas.some((c) => /reddit/i.test(c))) {
+    consultas.push(`${consultas[consultas.length > 1 ? 1 : 0].replace(/\b20\d\d\b/g, '').trim()} reddit`);
+  }
+  // sem repetidas
+  const vistas = new Set();
+  consultas = consultas.filter((c) => { const k = sem(c).replace(/\W+/g, ' ').trim(); if (vistas.has(k)) return false; vistas.add(k); return true; });
+  return { pesquisar: true, consultas: consultas.slice(0, prof.consultas + 1) };
 }
 
-/* ------------------------------ 3. escrever ------------------------------ */
+/* ------------------------------ 2. buscar e ler ------------------------------ */
 
-const ESCRITOR = (fontes) => `Você é o AuGPT, assistente de pesquisa rodando localmente no celular do usuário. Hoje é ${hoje()}.
-Responda em português do Brasil usando as FONTES abaixo, lidas agora na internet.
+async function coletar(consultas, quantas, { tipo, excluir, ui, minimo }) {
+  ui.etapa('buscar', { consultas });
+  const listas = await Promise.all(consultas.map((q) => buscar(q).catch(() => [])));
+  const candidatos = escolher(listas, quantas + 6, { tipo, excluir });
+  if (!candidatos.length) return { lidas: [], candidatos };
+
+  ui.etapa('ler', { paginas: candidatos.slice(0, quantas).map((c) => ({ url: c.url, site: c.site })) });
+  const lidas = [];
+  let proxima = quantas;
+  const tentar = async (c) => {
+    excluir.add(c.url.replace(/#.*$/, '').replace(/\/$/, ''));
+    try {
+      const p = await ler(c);
+      lidas.push({ ...c, ...p });
+      ui.etapa('pagina', { url: c.url, ok: true });
+    } catch (e) {
+      ui.etapa('pagina', { url: c.url, ok: false, erro: e.message });
+      // falhou: vai para a próxima candidata, até completar o que se pediu
+      if (proxima < candidatos.length) {
+        const reserva = candidatos[proxima++];
+        ui.etapa('pagina', { url: reserva.url, site: reserva.site, nova: true });
+        await tentar(reserva);
+      }
+    }
+  };
+  await Promise.all(candidatos.slice(0, quantas).map(tentar));
+  // ainda abaixo do mínimo (muitas falharam): mais uma leva das que sobraram
+  while (lidas.length < minimo && proxima < candidatos.length) {
+    const lote = candidatos.slice(proxima, proxima + (minimo - lidas.length));
+    proxima += lote.length;
+    lote.forEach((c) => ui.etapa('pagina', { url: c.url, site: c.site, nova: true }));
+    await Promise.all(lote.map(tentar));
+  }
+  return { lidas, candidatos };
+}
+
+/* ------------------------------ 3. escolher os trechos ------------------------------ */
+
+/**
+ * Para cada página, os trechos mais ligados à pergunta (pelo sentido com o EmbeddingGemma, ou pelas palavras),
+ * na ordem original, até `porPagina` letras. Página bem abaixo da melhor (fora do assunto) sai.
+ */
+async function escolherTrechos(lidas, pergunta, porPagina, ui) {
+  let comSentido = false;
+  if (await embeddings.disponivel()) {
+    try {
+      ui.etapa('trechos', { modelo: 'EmbeddingGemma' });
+      // no máximo 30 trechos por página vão para o modelo (pré-filtro pelas palavras)
+      const lista = [];
+      for (const [p, l] of lidas.entries()) {
+        const notasP = notasPorPalavras(l.trechos, pergunta);
+        const idx = l.trechos.map((_, i) => i).sort((a, b) => notasP[b] - notasP[a]).slice(0, 30);
+        for (const i of idx) lista.push({ p, i, texto: l.trechos[i], titulo: l.titulo });
+      }
+      const notas = await embeddings.pontuar(pergunta, lista);
+      lidas.forEach((l) => { l.notas = new Array(l.trechos.length).fill(-1); });
+      lista.forEach((x, k) => { lidas[x.p].notas[x.i] = notas[k]; });
+      comSentido = true;
+    } catch (e) {
+      console.warn('[agente] EmbeddingGemma falhou, usando palavras', e);
+    }
+  }
+  if (!comSentido) lidas.forEach((l) => { l.notas = notasPorPalavras(l.trechos, pergunta); });
+
+  for (const l of lidas) l.relevancia = Math.max(...l.notas);
+  // fora do assunto: com o EmbeddingGemma, a página certa ficou a no máximo ~0,10 da melhor no desktop; 0,25 corta
+  const melhor = Math.max(...lidas.map((l) => l.relevancia));
+  const margem = comSentido ? 0.25 : 0.5;
+  let ficam = lidas.filter((l) => l.relevancia >= melhor - margem);
+  if (ficam.length < 2) ficam = [...lidas].sort((a, b) => b.relevancia - a.relevancia).slice(0, 2);
+
+  for (const l of ficam) {
+    const ordem = l.trechos.map((_, i) => i).sort((a, b) => l.notas[b] - l.notas[a]);
+    const escolhidos = new Set();
+    let total = 0;
+    for (const i of ordem) {
+      if (l.notas[i] < 0 && comSentido) continue;
+      const t = l.trechos[i].length;
+      if (total + t > porPagina) continue;
+      escolhidos.add(i);
+      total += t;
+    }
+    l.texto = l.trechos.filter((_, i) => escolhidos.has(i)).join('\n');
+  }
+  return { fontes: ficam.sort((a, b) => b.relevancia - a.relevancia), comSentido };
+}
+
+/* ------------------------------ 4. conferir ------------------------------ */
+
+const CONFERENTE = (pergunta) => `Hoje é ${hoje()}. Pergunta do usuário: "${pergunta}"
+Abaixo estão trechos de páginas lidas agora. Diga se eles RESPONDEM a pergunta.
+Responda SOMENTE com JSON: {"responde": "sim" | "parcial" | "nao", "falta": "o que falta, em poucas palavras", "consulta": "uma nova consulta de busca, diferente das anteriores, para achar o que falta"}`;
+
+async function conferir(pergunta, fontes, consultasFeitas) {
+  const resumo = fontes.map((f, i) => `[${i + 1}] ${f.titulo}${f.data ? ` (${f.data})` : ''}\n${f.texto.slice(0, 450)}`).join('\n\n');
+  try {
+    const { texto } = await conversar(
+      [{ role: 'system', content: CONFERENTE(pergunta) }, { role: 'user', content: `${resumo}\n\nConsultas já feitas: ${consultasFeitas.join(' | ')}` }],
+      { maxTokens: 120, temperatura: 0.1 },
+    );
+    const j = lerJson(texto);
+    if (!j) return null;
+    const consulta = String(j.consulta || '').trim();
+    const repetida = consultasFeitas.some((c) => sem(c) === sem(consulta));
+    return { responde: String(j.responde || '').toLowerCase(), falta: String(j.falta || ''), consulta: repetida ? '' : consulta };
+  } catch (e) {
+    console.warn('[agente] conferência falhou', e);
+    return null;
+  }
+}
+
+/* ------------------------------ 5. escrever ------------------------------ */
+
+const REGRAS_DO_TIPO = {
+  novidade: `- Separe o que JÁ FOI ANUNCIADO oficialmente (com a data) do que é rumor ou vazamento (diga que é rumor).
+- Se nada foi anunciado para o período perguntado, diga isso numa frase e depois conte o mais recente que se sabe (o último lançamento parecido, com data) e o ritmo em que essas novidades costumam sair.`,
+  produto: '- Produtos: diga por que cada um foi escolhido e o que a comunidade (Reddit, fóruns) fala dele.',
+  guia: '- Dicas práticas, em ordem de importância, com o que a comunidade e os profissionais fazem.',
+  explicacao: '- Explique de forma clara e curta; use exemplo concreto se ajudar.',
+  livre: '',
+};
+
+const ESCRITOR = (fontes, tipo) => `Você é o AuGPT, assistente de pesquisa rodando no celular do usuário. Hoje é ${hoje()}.
+Responda em português do Brasil, usando as FONTES abaixo (páginas lidas agora na internet).
 Regras:
-- Fatos, números, preços e opiniões vêm das fontes; cite logo depois de cada informação no formato [1], [2].
-- Se as fontes não cobrirem algo, diga isso com clareza em vez de inventar.
-- Respostas longas: organize em tópicos com títulos curtos (##) e listas.
-- Produtos: diga por que cada um foi escolhido e o que a comunidade (Reddit, fóruns) fala dele.
+- Comece DIRETO pela resposta. Não cumprimente, não se apresente, não diga "analisei as fontes" nem "as fontes fornecidas" — fale do assunto, não do processo.
+- Fatos, números, datas, preços e opiniões vêm das fontes; cite logo depois de cada informação no formato [1], [2].
+- Fontes com data: prefira as mais recentes e diga a data quando ela importa.
+- O que as fontes não cobrem, diga em uma frase, sem inventar.
+- Respostas longas: tópicos com títulos curtos (##) e listas.
+${REGRAS_DO_TIPO[tipo] || ''}
 - Termine com uma conclusão direta, com o seu ponto de vista.
 
 FONTES:
 ${fontes}`;
 
 const CONVERSA = `Você é o AuGPT, assistente pessoal rodando localmente no celular do usuário (sem internet nesta resposta). Hoje é ${hoje()}.
-Responda em português do Brasil, de forma direta e útil. Se a pergunta depender de informação atual que você não tem, diga que o usuário pode ligar a pesquisa.`;
+Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se a pergunta depender de informação atual que você não tem, diga que o usuário pode ligar a pesquisa.`;
 
 /**
  * Responde uma pergunta. `ui` recebe o andamento:
- *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'escrever'
+ *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
- * Devolve { texto, fontes, tokens, porSegundo }.
  */
 export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal' } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
+  const tipo = tipoDoPedido(pergunta);
 
-  ui.etapa('entender');
-  const plano = await planejar(pergunta, historico, modo, prof);
+  ui.etapa('entender', { tipo });
+  const plano = await planejar(pergunta, historico, modo, prof, tipo);
 
   if (!plano.pesquisar) {
     ui.etapa('escrever', { semPesquisa: true });
@@ -99,11 +268,12 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     return { ...r, fontes: [] };
   }
 
-  ui.etapa('buscar', { consultas: plano.consultas });
-  const listas = await Promise.all(plano.consultas.map((q) => buscar(q).catch(() => [])));
-  const candidatos = escolher(listas, prof.paginas + 3); // reservas para páginas que falharem
+  const excluir = new Set();
+  const consultasFeitas = [...plano.consultas];
+  const minimo = Math.min(3, prof.paginas);
+  let { lidas, candidatos } = await coletar(plano.consultas, prof.paginas, { tipo, excluir, ui, minimo });
 
-  if (!candidatos.length) {
+  if (!lidas.length && !candidatos.length) {
     ui.etapa('escrever', { semResultados: true });
     const r = await conversar(
       [
@@ -116,37 +286,41 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     return { ...r, fontes: [] };
   }
 
-  ui.etapa('ler', { paginas: candidatos.slice(0, prof.paginas).map((c) => ({ url: c.url, site: c.site })) });
-  const lidas = [];
-  let proxima = prof.paginas;
-  const tentativa = async (c) => {
-    try {
-      const p = await ler(c, pergunta, prof.porPagina);
-      lidas.push({ ...c, ...p });
-      ui.etapa('pagina', { url: c.url, ok: true });
-    } catch (e) {
-      ui.etapa('pagina', { url: c.url, ok: false, erro: e.message });
-      if (proxima < candidatos.length) {
-        const reserva = candidatos[proxima++];
-        ui.etapa('pagina', { url: reserva.url, site: reserva.site, nova: true });
-        await tentativa(reserva);
+  let escolha = lidas.length ? await escolherTrechos(lidas, pergunta, prof.porPagina, ui) : { fontes: [] };
+
+  // 2ª rodada: o modelo confere se as fontes respondem; se não, busca o que falta
+  if (prof.rodadas > 1 && escolha.fontes.length) {
+    ui.etapa('conferir');
+    const c = await conferir(pergunta, escolha.fontes, consultasFeitas);
+    if (c && c.responde !== 'sim' && c.consulta) {
+      consultasFeitas.push(c.consulta);
+      const extra = await coletar([c.consulta], 3, { tipo, excluir, ui, minimo: 1 });
+      if (extra.lidas.length) {
+        lidas = [...lidas, ...extra.lidas];
+        escolha = await escolherTrechos(lidas, pergunta, prof.porPagina, ui);
       }
     }
-  };
-  await Promise.all(candidatos.slice(0, prof.paginas).map(tentativa));
+  }
 
-  // a ordem das fontes segue a relevância, não a ordem de chegada
-  lidas.sort((a, b) => b.nota - a.nota);
-  const fontes = lidas.map((l, i) => ({ n: i + 1, url: l.url, titulo: l.titulo, site: l.site || dominio(l.url) }));
-  const blocoFontes = lidas.length
-    ? lidas.map((l, i) => `[${i + 1}] ${l.titulo} — ${l.site}\n${l.texto}`).join('\n\n')
-    : candidatos.slice(0, 6).map((c, i) => `[${i + 1}] ${c.titulo} — ${c.site}\nResumo do buscador: ${c.resumo}`).join('\n\n');
-  if (!lidas.length) fontes.push(...candidatos.slice(0, 6).map((c, i) => ({ n: i + 1, url: c.url, titulo: c.titulo, site: c.site })));
+  const usadas = escolha.fontes.slice(0, prof.paginas + 2);
+  const fontes = usadas.map((l, i) => ({ n: i + 1, url: l.url, titulo: l.titulo, site: l.site || dominio(l.url), data: l.data || '' }));
+  let blocoFontes = usadas.map((l, i) => `[${i + 1}] ${l.titulo} — ${l.site}${l.data ? ` (publicado em ${l.data})` : ''}\n${l.texto}`).join('\n\n');
+  if (!usadas.length) {
+    // nenhuma página abriu: escreve com os resumos do buscador
+    const resumos = candidatos.slice(0, 6);
+    blocoFontes = resumos.map((c, i) => `[${i + 1}] ${c.titulo} — ${c.site}\nResumo do buscador: ${c.resumo}`).join('\n\n');
+    fontes.push(...resumos.map((c, i) => ({ n: i + 1, url: c.url, titulo: c.titulo, site: c.site })));
+  }
 
-  ui.etapa('escrever', { fontes: fontes.length });
+  ui.etapa('escrever', { fontes: fontes.length, comSentido: escolha.comSentido });
   const r = await conversar(
-    [{ role: 'system', content: ESCRITOR(blocoFontes) }, ...historicoCurto(historico, 2, 800), { role: 'user', content: pergunta }],
+    [{ role: 'system', content: ESCRITOR(blocoFontes, tipo) }, ...historicoCurto(historico, 2, 800), { role: 'user', content: pergunta }],
     { maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto },
   );
-  return { ...r, fontes, consultas: plano.consultas };
+  return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo };
+}
+
+/** Tira o cumprimento/"analisei as fontes" que modelos pequenos insistem em pôr no começo. */
+export function semPreambulo(t) {
+  return String(t || '').replace(/^\s*(ol[áa]|oi)[!,.]?\s+(como (o )?augpt,?\s*)?[^\n]{0,160}?(analisei|com base n|segundo as fontes|vou te)[^\n]*\n+/i, '').replace(/^\s*como (o )?augpt,[^\n]*\n+/i, '');
 }

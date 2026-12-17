@@ -12,6 +12,7 @@ import { usarSearxng, testarSearxng } from './pesquisa.js';
 import * as sx from './searxng.js';
 import * as conv from './conversas.js';
 import * as dl from './downloads.js';
+import * as embeddings from './embeddings.js';
 import { aparelho, avaliar, recomendar } from './aparelho.js';
 import { todosModelos } from './estado.js';
 import { folhaAberta, voltarFolha } from './ui/folha.js';
@@ -260,13 +261,20 @@ function criarCockpit(el) {
   };
   return {
     etapa(nome, dados = {}) {
-      if (nome === 'entender') passo('entender', 'Entendendo o pedido');
+      if (nome === 'entender') {
+        const e = passo('entender', 'Entendendo o pedido');
+        const rotulo = { novidade: 'novidade', produto: 'escolha de produto', guia: 'guia/dicas', explicacao: 'explicação' }[dados.tipo];
+        if (rotulo) etiqueta(e, rotulo);
+      }
       if (nome === 'buscar') {
-        const e = passo('buscar', `Buscando na web (${dados.consultas.length})`);
+        const segunda = !!passos.conferir;
+        const e = passo(`buscar${segunda ? '2' : ''}`, segunda ? 'Buscando o que faltou' : `Buscando na web (${dados.consultas.length})`);
         dados.consultas.forEach((q) => etiqueta(e, `“${q}”`));
       }
+      if (nome === 'trechos') passo(`trechos${passos.conferir ? '2' : ''}`, `Escolhendo os trechos pelo sentido (${dados.modelo})`);
+      if (nome === 'conferir') passo('conferir', 'Conferindo se as fontes respondem');
       if (nome === 'ler') {
-        ler = passo('ler', `Lendo ${dados.paginas.length} páginas`);
+        ler = passo(`ler${passos.conferir ? '2' : ''}`, `Lendo ${dados.paginas.length} páginas`);
         dados.paginas.forEach((p) => paginas.set(p.url, etiqueta(ler, p.site, 'lendo')));
       }
       if (nome === 'pagina') {
@@ -274,7 +282,7 @@ function criarCockpit(el) {
         else { const s = paginas.get(dados.url); if (s) s.className = `etiqueta ${dados.ok ? 'ok' : 'falhou'}`; }
       }
       if (nome === 'escrever') {
-        const t = dados.semPesquisa ? 'Respondendo sem pesquisar' : dados.semResultados ? 'A busca não respondeu — usando o que o modelo sabe' : `Escrevendo com ${dados.fontes} fontes`;
+        const t = dados.semPesquisa ? 'Respondendo sem pesquisar' : dados.semResultados ? 'A busca não respondeu — usando o que o modelo sabe' : `Escrevendo com ${dados.fontes} ${dados.fontes === 1 ? 'fonte' : 'fontes'}`;
         passo('escrever', t);
       }
     },
@@ -469,6 +477,8 @@ window.addEventListener('beforeunload', () => calar());
   dl.retomar();
   await aparelho();
   if (cfg.searxng !== 'off') prepararSearxng();
+  // a pesquisa melhorada (se baixada) já fica pronta para a primeira pergunta
+  embeddings.preCarregar().catch((e) => console.warn('[embeddings]', e));
   // carrega o modelo em segundo plano para a primeira pergunta não esperar
   const m = modeloAtual();
   if (m && (await motor.baixado(m))) garantirModelo().catch((e) => aviso(e.message));

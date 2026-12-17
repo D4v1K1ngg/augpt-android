@@ -11,6 +11,7 @@ import { PROFUNDIDADE } from '../agente.js';
 import { falar } from '../voz.js';
 import * as sx from '../searxng.js';
 import * as supertonic from '../supertonic.js';
+import * as embeddings from '../embeddings.js';
 import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
@@ -186,12 +187,26 @@ export const paginaModelos = {
 
 /* ------------------------------ pesquisa ------------------------------ */
 
+let desligarEmb = null;
 const paginaPesquisa = {
   titulo: 'Pesquisa',
-  desenhar(el) {
+  aoSair() { desligarEmb?.(); desligarEmb = null; },
+  async desenhar(el) {
+    const tem = await embeddings.instalado();
+    const inst = embeddings.progressoInstalacao();
+    const blocoEmb = inst
+      ? `<div class="dl"><div class="barra"><i id="embBarra" style="width:${inst.total ? (inst.bytes / inst.total) * 100 : 0}%"></i></div><span class="progresso-txt" id="embTxt">${esc(inst.texto)}</span></div>`
+      : tem
+        ? '<div class="botoes"><span class="selo">instalada</span><button class="botao pequeno perigo" id="embApagar" type="button">Apagar</button></div>'
+        : `<button class="botao pequeno" id="embInstalar" type="button">${ICONES.baixar} Baixar · ${embeddings.TAMANHO_MB} MB</button>`;
     el.innerHTML = `
+      <div class="cartao-modelo ${tem ? 'em-uso' : ''}">
+        <div class="cab"><strong>Pesquisa melhorada (EmbeddingGemma)</strong></div>
+        <p>Escolhe os trechos das páginas pelo sentido da pergunta, não só pelas palavras — o mesmo do AuGPT desktop, onde acertou o trecho certo em 29 de 31 perguntas (19 sem ele).</p>
+        ${blocoEmb}
+      </div>
       ${campo('Quando pesquisar', 'Auto: o AuGPT decide se a pergunta precisa da web', segmentado('modo', [['auto', 'Auto'], ['sempre', 'Sempre'], ['nunca', 'Nunca']], cfg.modo))}
-      ${campo('Profundidade', 'Mais páginas = resposta melhor, mas mais lenta', segmentado('profundidade', Object.entries(PROFUNDIDADE).map(([k, v]) => [k, v.nome]), cfg.profundidade))}
+      ${campo('Profundidade', 'Rápida: 3 páginas, uma rodada · Normal: 5 páginas e confere se respondeu · Funda: 8 páginas', segmentado('profundidade', Object.entries(PROFUNDIDADE).map(([k, v]) => [k, v.nome]), cfg.profundidade))}
       <h3>SearXNG (opcional)</h3>
       <p class="sx-nota">Junta Google, Brave, DuckDuckGo e outros numa busca só. Sem ele, o AuGPT usa DuckDuckGo e Bing.</p>
       ${campo('Usar SearXNG', '', segmentado('searxng', [['off', 'Não'], ['termux', 'Termux'], ['externo', 'Servidor']], cfg.searxng))}
@@ -200,6 +215,28 @@ const paginaPesquisa = {
       if (c === 'searxng') { desenharPainelSearxng(); acoes.prepararSearxng?.(); }
     });
     desenharPainelSearxng();
+    $('embInstalar')?.addEventListener('click', async () => {
+      try {
+        const p = embeddings.instalar();
+        redesenharFolha();
+        await p;
+        embeddings.esquecerDisponibilidade();
+        aviso('Pesquisa melhorada pronta');
+        embeddings.preCarregar().catch((e) => aviso(e.message, 5000));
+      } catch (er) { aviso(er.message, 5000); }
+      redesenharFolha();
+    });
+    $('embApagar')?.addEventListener('click', async () => {
+      if (!confirm('Apagar o EmbeddingGemma do celular?')) return;
+      await embeddings.apagar();
+      embeddings.esquecerDisponibilidade();
+      redesenharFolha();
+    });
+    desligarEmb?.();
+    desligarEmb = ouvirEvento('embeddings', () => {
+      const p = embeddings.progressoInstalacao();
+      if (p && $('embBarra')) { $('embBarra').style.width = `${p.total ? (p.bytes / p.total) * 100 : 0}%`; $('embTxt').textContent = p.texto; }
+    });
   },
 };
 

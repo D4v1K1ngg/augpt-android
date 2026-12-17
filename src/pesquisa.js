@@ -136,7 +136,10 @@ const COMUNIDADE = /(^|\.)(reddit\.com|clubedohardware\.com\.br|forum\.adrenalin
  * Junta os resultados de várias consultas, tira repetidos e mantém a diversidade de sites
  * (no máximo 1 página por site; Reddit pode ter 2 tópicos).
  */
-export function escolher(listas, quantas) {
+export function escolher(listas, quantas, { tipo = 'livre', excluir = new Set() } = {}) {
+  const ano = new Date().getFullYear();
+  const anos = new RegExp(`\\b(${ano}|${ano + 1})\\b`);
+  const anoVelho = new RegExp(`\\b(20[0-1]\\d|${ano - 3}|${ano - 4})\\b`);
   const vistos = new Set();
   const porSite = new Map();
   const candidatos = [];
@@ -144,11 +147,20 @@ export function escolher(listas, quantas) {
     for (const r of lista) {
       const chave = r.url.replace(/#.*$/, '').replace(/\/$/, '');
       const site = dominio(r.url);
-      if (!site || FORA.test(site) || /\.pdf($|\?)/i.test(r.url) || vistos.has(chave)) continue;
+      if (!site || FORA.test(site) || /\.pdf($|\?)/i.test(r.url) || vistos.has(chave) || excluir.has(chave)) continue;
       vistos.add(chave);
       let nota = 10 - r.posicao;
-      if (COMUNIDADE.test(site)) nota += 4;
+      if (COMUNIDADE.test(site)) nota += tipo === 'explicacao' ? 1 : 4;
       if (/\/comments\//.test(r.url)) nota += 2; // tópico do Reddit, não a página do subreddit
+      const texto = `${r.titulo} ${r.resumo} ${r.url}`;
+      if (tipo === 'novidade') {
+        // novidade: notícia, notas de atualização e anúncio valem mais; catálogo e base de dados, menos
+        if (anos.test(texto)) nota += 4;
+        if (/news|noticia|patch|update|atualiza|announce|anuncio|roadmap|leak|vazamento|reveal|season|temporada/i.test(texto)) nota += 3;
+        if (/database|catalog|catalogo|items? browser|wiki|\/items?\b|\/skins?\/?$/i.test(texto)) nota -= 4;
+        if (anoVelho.test(r.titulo)) nota -= 3;
+      }
+      if (tipo === 'explicacao' && /wikipedia|britannica|\.edu|\.gov/i.test(site)) nota += 3;
       candidatos.push({ ...r, site, nota });
     }
   }
@@ -170,48 +182,67 @@ const PARADAS = new Set('a o os as um uma uns umas de do da dos das em no na nos
 const normal = (s) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 export const termos = (s) => [...new Set(normal(s).split(/[^a-z0-9.]+/).filter((t) => t.length >= 3 && !PARADAS.has(t)))];
 
-/** Fica com os trechos mais ligados à pergunta, na ordem original, até o limite de caracteres. */
-export function selecionar(blocos, chaves, limite) {
-  if (blocos.join(' ').length <= limite) return blocos.join('\n');
-  const notas = blocos.map((b, i) => {
-    const n = normal(b);
-    let s = chaves.reduce((acc, t) => acc + (n.includes(t) ? 1 : 0), 0);
-    if (i < 2) s += 1.5; // a introdução costuma dizer do que se trata
-    if (/\d/.test(b)) s += 0.3;
-    return { i, s };
-  });
-  const ordem = notas.sort((a, b) => b.s - a.s);
-  const ficam = new Set();
-  let total = 0;
-  for (const { i } of ordem) {
-    const tam = Math.min(blocos[i].length, 600);
-    if (total + tam > limite) continue;
-    ficam.add(i);
-    total += tam;
+/** Junta blocos curtos em trechos de ~350–600 letras, levando junto o subtítulo da seção (contexto). */
+export function emTrechos(blocos, alvo = 450) {
+  const trechos = [];
+  let secao = '';
+  let atual = '';
+  const fechar = () => { if (atual.trim()) trechos.push((secao && !atual.startsWith(secao) ? `${secao}: ` : '') + atual.trim()); atual = ''; };
+  for (const b of blocos) {
+    if (b.startsWith('## ')) { fechar(); secao = b.slice(3).slice(0, 80); continue; }
+    if (b.length > alvo * 1.6) {
+      // bloco enorme: corta nas frases
+      fechar();
+      let pedaco = '';
+      for (const f of b.split(/(?<=[.!?])\s+/)) {
+        if (pedaco && pedaco.length + f.length > alvo) { trechos.push((secao ? `${secao}: ` : '') + pedaco); pedaco = ''; }
+        pedaco = pedaco ? `${pedaco} ${f}` : f.slice(0, alvo * 2);
+      }
+      if (pedaco) trechos.push((secao ? `${secao}: ` : '') + pedaco);
+      continue;
+    }
+    if (atual.length + b.length > alvo) fechar();
+    atual = atual ? `${atual} ${b}` : b;
   }
-  return blocos.filter((_, i) => ficam.has(i)).map((b) => b.slice(0, 600)).join('\n');
+  fechar();
+  return trechos.filter((t) => t.length >= 40);
 }
 
-async function lerReddit(url, chaves, limite) {
+/** Data de publicação da página (AAAA-MM-DD) pelas marcações mais comuns; '' se não achar. */
+function dataDaPagina(doc) {
+  const meta = (sel) => doc.querySelector(sel)?.getAttribute('content') || '';
+  let d = meta('meta[property="article:published_time"]') || meta('meta[property="article:modified_time"]') || meta('meta[name="date"]')
+    || meta('meta[itemprop="datePublished"]') || meta('meta[name="pubdate"]') || doc.querySelector('time[datetime]')?.getAttribute('datetime') || '';
+  if (!d) {
+    for (const s of doc.querySelectorAll('script[type="application/ld+json"]')) {
+      const m = /"date(?:Published|Modified)"\s*:\s*"([^"]+)"/.exec(s.textContent || '');
+      if (m) { d = m[1]; break; }
+    }
+  }
+  const m = /(\d{4})-(\d{2})-(\d{2})/.exec(d);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : '';
+}
+
+async function lerReddit(url) {
   const base = url.split(/[?#]/)[0].replace(/\/$/, '');
   const r = await http(`${base}.json?limit=60&sort=top&raw_json=1`, { json: true });
   const dados = JSON.parse(r.texto);
   const post = dados?.[0]?.data?.children?.[0]?.data || {};
   const comentarios = (dados?.[1]?.data?.children || [])
     .filter((c) => c.kind === 't1' && c.data?.body && !/^\[(deleted|removed)\]$/.test(c.data.body))
-    .map((c) => ({ votos: c.data.score || 0, texto: limpo(c.data.body).slice(0, 500) }))
+    .map((c) => ({ votos: c.data.score || 0, texto: limpo(c.data.body).slice(0, 600) }))
     .sort((a, b) => b.votos - a.votos)
-    .slice(0, 15);
-  const blocos = [
-    `Tópico em r/${post.subreddit || '?'}: ${limpo(post.title)}`,
-    limpo(post.selftext).slice(0, 900),
+    .slice(0, 20);
+  const trechos = [
+    `Tópico em r/${post.subreddit || '?'}: ${limpo(post.title)}. ${limpo(post.selftext).slice(0, 700)}`,
     ...comentarios.map((c) => `Comentário (${c.votos} votos): ${c.texto}`),
-  ].filter(Boolean);
-  return { titulo: limpo(post.title) || url, texto: selecionar(blocos, chaves, limite) };
+  ].filter((t) => t.length > 20);
+  const data = post.created_utc ? new Date(post.created_utc * 1000).toISOString().slice(0, 10) : '';
+  return { titulo: limpo(post.title) || url, trechos, data };
 }
 
 function extrair(doc) {
-  doc.querySelectorAll('script, style, noscript, svg, nav, header, footer, aside, form, iframe, button, [role="navigation"], [aria-hidden="true"], .cookie, .newsletter, .related, .share').forEach((e) => e.remove());
+  doc.querySelectorAll('script, style, noscript, svg, nav, header, footer, aside, form, iframe, button, [role="navigation"], [aria-hidden="true"], .cookie, .newsletter, .related, .share, .comments-area').forEach((e) => e.remove());
   const raiz = doc.querySelector('article') || doc.querySelector('main') || doc.body;
   if (!raiz) return [];
   const vistos = new Set();
@@ -227,18 +258,34 @@ function extrair(doc) {
   return blocos;
 }
 
-/** Lê uma página e devolve { titulo, texto } já cortado para caber no contexto do modelo. */
-export async function ler(resultado, pergunta, limite = 1600) {
-  const chaves = termos(`${pergunta} ${resultado.consulta || ''}`);
+/**
+ * Lê uma página: { titulo, trechos, data }. Os trechos são escolhidos depois (agente.js), pelo sentido
+ * (EmbeddingGemma) ou pelas palavras.
+ */
+export async function ler(resultado) {
   if (resultado.site === 'reddit.com' && /\/comments\//.test(resultado.url)) {
-    try { return await lerReddit(resultado.url, chaves, limite); } catch { /* cai na leitura normal */ }
+    try { return await lerReddit(resultado.url); } catch { /* cai na leitura normal */ }
   }
   const r = await http(resultado.url);
   if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
   const doc = html(r.texto);
   const titulo = limpo(doc.querySelector('title')?.textContent) || resultado.titulo;
-  const blocos = extrair(doc);
-  const texto = selecionar(blocos, chaves, limite);
-  if (texto.length < 120) throw new Error('página sem texto legível');
-  return { titulo, texto };
+  const data = dataDaPagina(doc);
+  const trechos = emTrechos(extrair(doc));
+  const total = trechos.reduce((n, t) => n + t.length, 0);
+  // página montada por JavaScript (ex.: o site oficial do PUBG) chega quase vazia
+  if (total < 300) throw new Error(/enable javascript|ative o javascript|javascript is (required|disabled)/i.test(r.texto) ? 'página só abre com JavaScript' : 'página sem texto legível');
+  return { titulo, trechos, data };
+}
+
+/** Escolha pelas palavras (sem o EmbeddingGemma): notas por trecho, mesma escala aproximada 0…1. */
+export function notasPorPalavras(trechos, pergunta) {
+  const chaves = termos(pergunta);
+  return trechos.map((t, i) => {
+    const n = normal(t);
+    let s = chaves.reduce((acc, c) => acc + (n.includes(c) ? 1 : 0), 0) / Math.max(1, chaves.length);
+    if (i < 2) s += 0.15; // a introdução costuma dizer do que se trata
+    if (/\d/.test(t)) s += 0.03;
+    return s;
+  });
 }
