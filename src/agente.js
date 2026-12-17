@@ -13,6 +13,7 @@ import { conversar } from './motor.js';
 import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
 import * as visao from './visao.js';
 import * as acoes from './acoes.js';
+import * as bib from './biblioteca.js';
 import * as embeddings from './embeddings.js';
 
 const agora = () => new Date();
@@ -288,7 +289,7 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [] } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
   const comResumo = (sis) => {
     let t = sis;
@@ -323,6 +324,15 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     const r = await responderAcao(pergunta, historico, { ui, comResumo, final, hist }).catch((e) => {
       console.warn('[ações]', e);
       return { texto: `Não consegui preparar isso: ${e.message || e}`, fontes: [] };
+    });
+    if (r) return { ...r, uso };
+  }
+
+  // Biblioteca ligada: responde com o conhecimento offline das categorias marcadas (se tiver algo sobre o assunto)
+  if (biblioteca.length && !imagens.length && !documentos.length) {
+    const r = await responderBiblioteca(pergunta, historico, biblioteca, { ui, comResumo, final, hist, contexto }).catch((e) => {
+      console.warn('[biblioteca]', e);
+      return null;
     });
     if (r) return { ...r, uso };
   }
@@ -424,6 +434,64 @@ const VISAO = `Você é o AuGPT, assistente rodando no celular do usuário. Hoje
 Responda em português do Brasil, direto, sem se apresentar. O usuário mandou imagem(ns).
 Antes de concluir, olhe com atenção: cores, formas, texturas, tamanho em relação ao que está em volta, e qualquer texto (leia com cuidado).
 Se não der para ver algo com certeza, diga. Não invente detalhes que não estão na imagem.`;
+
+/* ------------------------------ Biblioteca (conhecimento offline) ------------------------------ */
+
+const LIMIAR_BIBLIOTECA = 0.42; // cosseno do EmbeddingGemma: abaixo disso o trecho não é sobre o assunto
+
+const BIBLIOTECA = (descricoes, bloco) => `Você é o AuGPT, rodando no celular do usuário, sem depender da internet. Hoje é ${hoje()}.
+Responda em português do Brasil usando a BIBLIOTECA do usuário: conteúdo que ele mesmo importou e confia.
+O que tem nas categorias consultadas:
+${descricoes}
+
+Regras:
+- Comece DIRETO pela resposta, sem cumprimentar.
+- Use SÓ os trechos abaixo. Copie números, doses, valores e termos técnicos exatamente como estão.
+- Diga de onde veio entre parênteses, com o nome do documento e a página quando houver: (Manual de X, p. 12).
+- Se os trechos não respondem tudo, diga o que falta e sugira pesquisar na internet; não complete com chute.
+- Explique com clareza; use tópicos e títulos (##) quando a resposta tiver várias partes.
+
+TRECHOS:
+${bloco}`;
+
+async function responderBiblioteca(pergunta, historico, cats, { ui, comResumo, final, hist, contexto }) {
+  ui.etapa('biblioteca', { nomes: cats.map((c) => `${c.icone} ${c.nome}`) });
+  // pergunta curta de continuação ("e a dose?") leva junto a anterior para a busca
+  const anterior = [...historico].reverse().find((m) => m.role === 'user')?.content || '';
+  const consulta = pergunta.length < 45 && anterior ? `${anterior}\n${pergunta}` : pergunta;
+  const achados = await bib.buscar(consulta, cats, 12);
+  const melhor = achados[0]?.nota || 0;
+  if (melhor < LIMIAR_BIBLIOTECA) {
+    ui.etapa('bibliotecaNada');
+    return null;
+  }
+  // os melhores, sem trechos colados repetidos, até caber no contexto
+  const corte = Math.max(LIMIAR_BIBLIOTECA * 0.9, melhor - 0.15);
+  let escolhidos = achados.filter((a) => a.nota >= corte);
+  escolhidos = escolhidos.filter((a) => !escolhidos.some((b) => b !== a && b.doc === a.doc && b.i === a.i - 1));
+  const comViz = await bib.comVizinhos(escolhidos.slice(0, 7), 1);
+  const orcamento = Math.floor(contexto * 0.5 * 3.5);
+  const blocos = [];
+  let usado = 0;
+  for (const a of comViz) {
+    const ref = `${a.docNome.replace(/\.[^.]+$/, '')}${a.pagina ? `, p. ${a.pagina}` : ''}`;
+    const t = `[${blocos.length + 1}] (${a.catNome} · ${ref})\n${a.texto}`;
+    if (usado + t.length > orcamento) break;
+    blocos.push(t);
+    usado += t.length;
+  }
+  const docs = [...new Set(comViz.slice(0, blocos.length).map((a) => a.docNome.replace(/\.[^.]+$/, '')))];
+  ui.etapa('bibliotecaAchou', { n: blocos.length, docs });
+  const descricoes = cats.map((c) => `- ${c.icone} ${c.nome}: ${(c.descricao || 'sem descrição').replace(/\n+/g, ' ').slice(0, 500)}`).join('\n');
+  ui.etapa('escrever', { documentos: blocos.length });
+  const sis = comResumo(BIBLIOTECA(descricoes, blocos.join('\n\n')));
+  const r = await conversar(
+    [{ role: 'system', content: sis }, ...hist(sis, 1800, 3, 700), { role: 'user', content: pergunta }],
+    final({ maxTokens: 1800, temperatura: 0.35, aoToken: ui.texto }),
+  );
+  const fontes = comViz.slice(0, blocos.length).map((a, i) => ({ n: i + 1, url: '', titulo: `${a.docNome.replace(/\.[^.]+$/, '')}${a.pagina ? ` · p. ${a.pagina}` : ''}`, site: `${a.catNome}` }));
+  return { ...r, texto: semPreambulo(r.texto), fontes, tipo: 'biblioteca' };
+}
 
 /* ------------------------------ ações no celular ------------------------------ */
 

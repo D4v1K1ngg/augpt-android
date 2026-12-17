@@ -22,6 +22,8 @@ import { abrirGaveta, fecharGaveta, gavetaAberta, configurarGaveta } from './ui/
 import { abrirPrimeirosPassos } from './ui/primeiros.js';
 import * as anexos from './anexos.js';
 import * as acoes from './acoes.js';
+import * as bib from './biblioteca.js';
+import { abrirBiblioteca, atualizarBotaoBiblioteca, abrirMenuBiblioteca } from './ui/biblioteca.js';
 import { Sistema, nativo as sistemaNativo, arquivoComoFile } from './sistema.js';
 
 /** A conversa aberta: { id, titulo, modelo, criada, atualizada, mensagens: [{ role, content, fontes?, info? }] } */
@@ -78,17 +80,23 @@ function atualizarModo() {
   b.innerHTML = `${ICONES.raio}${p ? p[1] : 'Personalizado'}${ICONES.seta}`;
   b.classList.toggle('ligada', cfg.modo !== 'nunca');
   b.title = p ? p[2] : `Pesquisa ${cfg.modo} · ${PROFUNDIDADE[cfg.profundidade].nome}`;
-  atualizarPensar();
+  atualizarPensarEBib();
 }
 
 /* ------------------------------ Think (pensar antes de responder) ------------------------------ */
 
+function atualizarPensarEBib() { atualizarPensar(); atualizarBotaoBiblioteca(); }
 function atualizarPensar() {
   const b = $('btnPensar');
   b.innerHTML = `${ICONES.lampada}Think`;
   b.classList.toggle('ligada', !!cfg.pensar);
   b.setAttribute('aria-pressed', cfg.pensar ? 'true' : 'false');
 }
+$('btnBiblioteca').onclick = (e) => { e.stopPropagation(); fecharMenuModo(); abrirMenuBiblioteca(); };
+document.addEventListener('click', (e) => { if (!e.target.closest('#menuBiblioteca') && !e.target.closest('#btnBiblioteca')) $('menuBiblioteca').hidden = true; });
+ouvirEvento('biblioteca', () => atualizarBotaoBiblioteca());
+$('gavetaBiblioteca').onclick = () => { fecharGaveta(); abrirBiblioteca(); };
+
 $('btnPensar').onclick = () => {
   cfg.pensar = !cfg.pensar;
   salvarCfg();
@@ -122,6 +130,7 @@ document.addEventListener('click', (e) => { if (!e.target.closest('#menuModo')) 
 
 /* ------------------------------ modelo ------------------------------ */
 
+estado.garantirModelo = () => garantirModelo(); // a Biblioteca usa para escrever descrições
 async function garantirModelo(outro = null) {
   const m = outro || modeloAtual();
   if (!m) { abrirSeletor(); throw new Error('Escolha um modelo para começar.'); }
@@ -617,6 +626,12 @@ function criarCockpit(el) {
       if (nome === 'ver') passo('ver', dados.imagens > 1 ? `Olhando ${dados.imagens} imagens` : 'Olhando a imagem');
       if (nome === 'observar') passo('observar', 'Observando a foto com atenção');
       if (nome === 'acao') passo('acao', 'Preparando a ação no celular');
+      if (nome === 'biblioteca') passo('biblioteca', `Procurando na Biblioteca (${dados.nomes.join(', ')})`);
+      if (nome === 'bibliotecaAchou') {
+        const e = passo('bibliotecaAchou', `${dados.n} ${dados.n === 1 ? 'trecho encontrado' : 'trechos encontrados'}`);
+        dados.docs.forEach((d) => etiqueta(e, d, 'ok'));
+      }
+      if (nome === 'bibliotecaNada') passo('bibliotecaNada', 'Nada sobre isso na Biblioteca — seguindo sem ela');
       if (nome === 'parte') passo('parte', `Lendo a parte ${dados.i} de ${dados.n}`);
       if (nome === 'trocaVisao') passo('trocaVisao', `Usando o ${dados.nome} para a foto (vê melhor)`);
       if (nome === 'ocr') passo('ocr', `Texto na foto: “${dados.texto.slice(0, 60)}${dados.texto.length > 60 ? '…' : ''}”`);
@@ -711,6 +726,7 @@ async function enviar(texto) {
     const r = await responder(texto, atual.mensagens, {
       modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
+      biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); },
       pensamento: (t) => {

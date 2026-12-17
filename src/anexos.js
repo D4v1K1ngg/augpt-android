@@ -13,7 +13,7 @@ const PASTA = 'anexos';
 const nativo = Capacitor.isNativePlatform();
 const novoId = () => `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-export const TIPOS_ARQUIVO = '.pdf,.txt,.md,.csv,.json,.html,.htm,.docx,.xml,.log,.srt,.js,.py,.ts,.kt,.java,.c,.cpp';
+export const TIPOS_ARQUIVO = '.pdf,.txt,.md,.csv,.json,.html,.htm,.docx,.epub,.xml,.log,.srt,.js,.py,.ts,.kt,.java,.c,.cpp';
 const LIMITE_MB = 40;
 const LIMITE_TEXTO = 400_000; // letras guardadas por arquivo (~100 mil tokens); o agente escolhe os trechos
 
@@ -128,17 +128,39 @@ function textoDoHtml(html) {
   return (d.body?.innerText || d.body?.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-async function prepararArquivo(f) {
+/** Texto de um arquivo (PDF, Word, EPUB, HTML, texto). { texto, paginas } */
+export async function extrairTexto(f) {
   const ext = (f.name.split('.').pop() || '').toLowerCase();
   let texto = '';
   let paginas = 0;
   if (ext === 'pdf' || f.type === 'application/pdf') ({ texto, paginas } = await textoDoPdf(await f.arrayBuffer()));
   else if (ext === 'docx') texto = textoDoDocx(await f.arrayBuffer());
-  else if (ext === 'html' || ext === 'htm') texto = textoDoHtml(await f.text());
+  else if (ext === 'epub') texto = textoDoEpub(await f.arrayBuffer());
+  else if (ext === 'html' || ext === 'htm' || ext === 'xhtml') texto = textoDoHtml(await f.text());
   else if (ext === 'doc') throw new Error('.doc antigo não dá para ler. Salve como .docx ou PDF.');
   else texto = await f.text();
-  texto = texto.replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim().slice(0, LIMITE_TEXTO);
+  texto = texto.replace(/\r\n?/g, '\n').replace(/\u0000/g, '').trim();
   if (texto.length < 20) throw new Error(`Não achei texto em ${f.name}.`);
+  return { texto, paginas };
+}
+
+/** EPUB: os capítulos (xhtml) na ordem do sumário (spine). */
+function textoDoEpub(buf) {
+  const z = unzipSync(new Uint8Array(buf));
+  const ler = (n) => (z[n] ? strFromU8(z[n]) : '');
+  const container = ler('META-INF/container.xml');
+  const opfCaminho = (container.match(/full-path="([^"]+)"/) || [])[1] || Object.keys(z).find((n) => n.endsWith('.opf'));
+  const opf = ler(opfCaminho);
+  const base = opfCaminho.includes('/') ? opfCaminho.slice(0, opfCaminho.lastIndexOf('/') + 1) : '';
+  const itens = Object.fromEntries([...opf.matchAll(/<item\b[^>]*\bid="([^"]+)"[^>]*\bhref="([^"]+)"/g)].map((m) => [m[1], m[2]]));
+  const ordem = [...opf.matchAll(/<itemref\b[^>]*\bidref="([^"]+)"/g)].map((m) => itens[m[1]]).filter(Boolean);
+  const arquivos = ordem.length ? ordem.map((h) => base + decodeURIComponent(h)) : Object.keys(z).filter((n) => /\.x?html?$/.test(n));
+  return arquivos.map((n) => textoDoHtml(ler(n))).filter((t) => t.trim()).join('\n\n');
+}
+
+async function prepararArquivo(f) {
+  let { texto, paginas } = await extrairTexto(f);
+  texto = texto.slice(0, LIMITE_TEXTO);
   const id = novoId();
   await Filesystem.writeFile({ path: `${PASTA}/${id}.txt`, data: texto, directory: Directory.Data, encoding: Encoding.UTF8, recursive: true });
   return { tipo: 'arquivo', id, nome: f.name, letras: texto.length, paginas };

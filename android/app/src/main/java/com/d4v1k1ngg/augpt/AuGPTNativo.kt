@@ -363,6 +363,89 @@ class AuGPTNativo : Plugin() {
         }
     }
 
+    /* ------------------------------ Biblioteca (conhecimento offline) ------------------------------ */
+
+    private val biblioteca by lazy { Biblioteca(File(context.filesDir, "biblioteca")) }
+
+    private fun idsDe(a: org.json.JSONArray) = LongArray(a.length()) { a.getLong(it) }
+
+    /** { cat, doc, textos: [[ids]] } → acrescenta os vetores ao índice. { n } */
+    @PluginMethod
+    fun bibIndexar(call: PluginCall) {
+        val cat = call.getString("cat") ?: return call.reject("sem categoria")
+        val doc = call.getString("doc") ?: return call.reject("sem documento")
+        val textos = call.getArray("textos") ?: return call.reject("sem textos")
+        val lista = (0 until textos.length()).map { idsDe(textos.getJSONArray(it)) }
+        escopo.launch {
+            try {
+                val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
+                e.carregar(4)
+                val vets = ArrayList<FloatArray>(lista.size)
+                // lotes de tamanhos parecidos; a ordem original é mantida no índice
+                val ordem = lista.indices.sortedBy { lista[it].size }
+                val resultado = arrayOfNulls<FloatArray>(lista.size)
+                for (bloco in ordem.chunked(8)) {
+                    val vs = e.vetores(bloco.map { lista[it] })
+                    bloco.forEachIndexed { k, idx -> resultado[idx] = vs[k] }
+                }
+                resultado.forEach { vets.add(it!!) }
+                biblioteca.acrescentar(cat, doc, vets)
+                call.resolve(JSObject().put("n", vets.size))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    /** { cats: [...], consulta: [ids], k } → { achados: [{ cat, doc, i, nota }] } */
+    @PluginMethod
+    fun bibBuscar(call: PluginCall) {
+        val cats = call.getArray("cats")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
+        val consulta = call.getArray("consulta") ?: return call.reject("sem consulta")
+        val k = call.getInt("k", 8) ?: 8
+        val q = idsDe(consulta)
+        escopo.launch {
+            try {
+                val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
+                e.carregar(4)
+                val v = e.vetores(listOf(q))[0]
+                val arr = com.getcapacitor.JSArray()
+                for (a in biblioteca.buscar(cats, v, k)) arr.put(JSObject().put("cat", a.cat).put("doc", a.doc).put("i", a.i).put("nota", a.nota.toDouble()))
+                call.resolve(JSObject().put("achados", arr))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    /** { cat, k } → { temas: [{ tamanho, exemplos: [{ doc, i }] }], total } */
+    @PluginMethod
+    fun bibTemas(call: PluginCall) {
+        val cat = call.getString("cat") ?: return call.reject("sem categoria")
+        val k = call.getInt("k", 5) ?: 5
+        escopo.launch {
+            try {
+                val arr = com.getcapacitor.JSArray()
+                for (t in biblioteca.temas(cat, k)) {
+                    val ex = com.getcapacitor.JSArray()
+                    t.exemplos.forEach { (d, i) -> ex.put(JSObject().put("doc", d).put("i", i)) }
+                    arr.put(JSObject().put("tamanho", t.tamanho).put("exemplos", ex))
+                }
+                call.resolve(JSObject().put("temas", arr).put("total", biblioteca.contar(cat)))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    /** { cat, doc? } apaga o documento (ou a categoria inteira) do índice. */
+    @PluginMethod
+    fun bibApagar(call: PluginCall) {
+        val cat = call.getString("cat") ?: return call.reject("sem categoria")
+        biblioteca.apagar(cat, call.getString("doc"))
+        call.resolve()
+    }
+
     @PluginMethod
     fun embedLiberar(call: PluginCall) {
         embed?.liberar()

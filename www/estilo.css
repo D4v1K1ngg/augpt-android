@@ -413,3 +413,44 @@ div.fonte .site svg { width: 12px; height: 12px; vertical-align: -2px; }
 .exemplos p { margin: 0; font-size: 13.5px; color: var(--mudo); }
 .contato .numero { flex-wrap: wrap; }
 .contato .numero span { flex: 1 1 100%; white-space: nowrap; }
+/* Biblioteca */
+.bib-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.bib-card { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 14px; min-height: 130px; border-radius: 16px; border: 1px solid var(--linha); background: linear-gradient(160deg, color-mix(in srgb, var(--cor, #c99a3f) 28%, transparent), var(--painel2) 70%); color: inherit; font: inherit; }
+.bib-card b { font-size: 15px; margin-top: auto; }
+.bib-card small { color: var(--mudo); font-size: 12px; }
+.bib-card.nova { background: transparent; border-style: dashed; align-items: center; justify-content: center; }
+.bib-card.nova b { margin-top: 0; }
+.bib-icone { font-size: 30px; line-height: 1; }
+.bib-icone.grande { font-size: 42px; }
+.bib-on { position: absolute; top: 10px; right: 10px; font-size: 11px; padding: 2px 8px; border-radius: 99px; background: rgba(0,0,0,.35); color: var(--ouro2); }
+.bib-card.ativa { border-color: color-mix(in srgb, var(--cor, #c99a3f) 60%, transparent); }
+.bib-cab { display: flex; gap: 14px; align-items: center; padding: 14px; border-radius: 16px; background: linear-gradient(160deg, color-mix(in srgb, var(--cor) 30%, transparent), transparent 80%); margin-bottom: 8px; }
+.bib-cab h2 { margin: 0; font-size: 20px; }
+.bib-cab small { color: var(--mudo); }
+.bib-desc { font-size: 14px; line-height: 1.55; color: var(--texto); background: var(--painel2); border: 1px solid var(--linha); border-radius: 12px; padding: 12px; margin-bottom: 8px; }
+.bib-doc { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--linha); }
+.bib-doc > span svg { width: 18px; height: 18px; color: var(--ouro2); }
+.bib-doc > div { flex: 1; min-width: 0; }
+.bib-doc b { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bib-doc small { color: var(--mudo); font-size: 12px; }
+.bib-doc .icone svg { width: 17px; height: 17px; }
+.bib-rodape { margin-top: 18px; display: flex; gap: 8px; flex-wrap: wrap; }
+.bib-tarefa { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.bib-tarefa .dl { flex: 1; min-width: 0; }
+#bibImportar { width: 100%; margin: 8px 0 4px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+#bibImportar svg { width: 18px; height: 18px; }
+.bib-icones, .bib-cores { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.bib-icones button { font-size: 24px; width: 46px; height: 46px; border-radius: 12px; border: 1px solid var(--linha); background: var(--painel2); }
+.bib-cores button { width: 36px; height: 36px; border-radius: 50%; border: 2px solid transparent; }
+.bib-icones button.sel, .bib-cores button.sel { border-color: var(--ouro); box-shadow: 0 0 0 2px rgba(226, 171, 71, .35); }
+#bibSalvar { width: 100%; margin-top: 16px; }
+.menu-bib { gap: 2px; }
+.menu-bib label { display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: 14px; }
+.menu-bib label small { margin-left: auto; color: var(--mudo); font-size: 12px; }
+.menu-bib input { accent-color: var(--ouro); width: 18px; height: 18px; }
+.bib-menu-geral { border-bottom: 1px solid var(--linha); }
+.gaveta-bib { display: flex; align-items: center; gap: 10px; width: 100%; padding: 12px; margin: 4px 0 10px; border-radius: 14px; border: 1px solid var(--linha); background: linear-gradient(160deg, rgba(226,171,71,.14), transparent); color: inherit; font: inherit; text-align: left; }
+.gaveta-bib span { font-size: 22px; }
+.gaveta-bib small { margin-left: auto; color: var(--mudo); font-size: 12px; }
+.linha-modo { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.linha-modo .pilula { flex-shrink: 0; }

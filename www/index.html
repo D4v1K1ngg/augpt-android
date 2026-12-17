@@ -41,6 +41,7 @@
         <span>Editando a mensagem: ao enviar, a resposta é refeita a partir dela.</span>
         <button class="botao pequeno secundario" id="cancelarEdicao" type="button">Cancelar</button>
       </div>
+      <div id="menuBiblioteca" class="menu-modo menu-bib" hidden></div>
       <div id="menuAnexo" class="menu-modo" hidden>
         <button type="button" data-anexo="camera"><b>Tirar foto</b><small>Abre a câmera · só modelos que veem imagens</small></button>
         <button type="button" data-anexo="imagem"><b>Imagem da galeria</b><small>Até 4 por mensagem</small></button>
@@ -55,6 +56,7 @@
       <div class="linha-modo">
         <button id="btnModo" class="pilula" type="button"></button>
         <button id="btnPensar" class="pilula" type="button"></button>
+        <button id="btnBiblioteca" class="pilula" type="button"></button>
         <span class="espaco"></span>
       </div>
       <div class="caixa">
@@ -81,6 +83,7 @@
         <strong>Conversas</strong>
         <button class="botao pequeno" id="gavetaNova" type="button">+ Nova</button>
       </div>
+      <button class="gaveta-bib" id="gavetaBiblioteca" type="button"><span>📚</span><b>Biblioteca</b><small>conhecimento offline</small></button>
       <input id="gavetaBusca" class="busca" type="search" placeholder="Buscar nas conversas">
       <div id="gavetaLista" class="gaveta-lista"></div>
     </nav>

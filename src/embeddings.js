@@ -126,3 +126,15 @@ export async function pontuar(pergunta, textos) {
   const r = await Nativo.embedPontuar({ consulta, textos: lista });
   return r.notas;
 }
+
+/** ids dos trechos de um documento (formato de documento do EmbeddingGemma), cortados em 256 tokens. */
+export async function tokenizar(textos, titulo) {
+  const tk = await carregarTokenizador();
+  return textos.map((t) => tk.encode(prefixoTexto(titulo) + t).ids.slice(0, 256));
+}
+
+/** ids de uma pergunta (formato de consulta do EmbeddingGemma). */
+export async function tokenizarConsulta(pergunta) {
+  const tk = await carregarTokenizador();
+  return tk.encode(PREFIXO_CONSULTA + pergunta).ids.slice(0, 256);
+}
