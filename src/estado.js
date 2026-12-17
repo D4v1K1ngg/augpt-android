@@ -20,7 +20,8 @@ const PADRAO = {
   embeddings: true, // usa o EmbeddingGemma na pesquisa (se baixado)
   mtp: 'auto',
   detalheImagem: 1120, // tokens por imagem no Gemma 4 (280 | 560 | 1120)
-  identificar: true, // usa o MobileCLIP (se baixado) para conferir o que está na foto
+  identificar: true,
+  acoesCelular: true, // ações no celular com cartão de confirmação // usa o MobileCLIP (se baixado) para conferir o que está na foto
   visao: true, // carrega a parte de visão dos modelos que veem imagens // drafter MTP do Gemma 4: 'auto' | 'ligado' | 'desligado'
   testes: [], // histórico do teste de velocidade
   searxng: 'off', // off | termux | externo
@@ -88,6 +89,7 @@ export const ICONES = {
   lampada: '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>',
   compartilhar: '<svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4"/></svg>',
   colar: '<svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></svg>',
+  app: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
   raio: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   falar: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   copiar: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',

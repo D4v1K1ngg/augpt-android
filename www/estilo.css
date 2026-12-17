@@ -391,3 +391,25 @@ div.fonte .site svg { width: 12px; height: 12px; vertical-align: -2px; }
 .hip-barra i { display: block; height: 100%; background: var(--ouro); }
 .hip-fotos { display: flex; gap: 6px; margin-top: 6px; }
 .hip-fotos img { width: 64px; height: 64px; object-fit: cover; border-radius: 9px; border: 1px solid var(--linha); }
+/* cartão de ação */
+.cartao-acao { border: 1px solid rgba(226, 171, 71, .35); background: rgba(226, 171, 71, .05); border-radius: 16px; padding: 12px 14px; margin: 10px 0 4px; }
+.acao-cab { display: flex; align-items: center; gap: 10px; font-size: 15.5px; }
+.acao-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; background: rgba(226, 171, 71, .15); flex-shrink: 0; }
+.acao-ic svg { width: 19px; height: 19px; color: var(--ouro2); }
+.acao-linha { margin: 6px 0 0; color: var(--mudo); font-size: 13.5px; }
+.acao-aviso { margin: 8px 0 0; color: var(--ouro2); font-size: 13.5px; }
+.acao-estado { margin: 10px 0 0; color: var(--mudo); font-size: 13.5px; }
+.acao-estado.ok { color: var(--verde); }
+.cartao-acao .botoes { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.acao-texto { margin-top: 10px; }
+.acao-escolhas { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; font-size: 13.5px; }
+.acao-escolhas label { display: flex; gap: 8px; align-items: center; }
+.contato { padding: 6px 0; }
+.contato + .contato { border-top: 1px solid var(--linha); }
+.contato .numero { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13.5px; }
+.contato .numero span { flex: 1; min-width: 0; }
+.contato small { color: var(--mudo); }
+.exemplos { display: flex; flex-direction: column; gap: 4px; padding: 8px 0 4px; }
+.exemplos p { margin: 0; font-size: 13.5px; color: var(--mudo); }
+.contato .numero { flex-wrap: wrap; }
+.contato .numero span { flex: 1 1 100%; white-space: nowrap; }

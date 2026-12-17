@@ -12,6 +12,7 @@
 import { conversar } from './motor.js';
 import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
 import * as visao from './visao.js';
+import * as acoes from './acoes.js';
 import * as embeddings from './embeddings.js';
 
 const agora = () => new Date();
@@ -287,7 +288,7 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '' } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
   const comResumo = (sis) => {
     let t = sis;
@@ -316,6 +317,15 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     return h;
   };
   const tipo = tipoDoPedido(pergunta);
+
+  // ações no celular ("me acorda às 6", "manda pro Djeison…", "o que tenho amanhã?"): cartão para confirmar
+  if (celular && !imagens.length && !documentos.length && acoes.provavel(pergunta)) {
+    const r = await responderAcao(pergunta, historico, { ui, comResumo, final, hist }).catch((e) => {
+      console.warn('[ações]', e);
+      return { texto: `Não consegui preparar isso: ${e.message || e}`, fontes: [] };
+    });
+    if (r) return { ...r, uso };
+  }
 
   // "o que é isso?" com uma foto: identifica em etapas (observar → hipóteses → conferir → responder)
   if (imagens.length === 1 && !documentos.length && ehIdentificacao(pergunta)) {
@@ -409,6 +419,42 @@ Responda em português do Brasil, direto, sem se apresentar. O usuário mandou i
 Antes de concluir, olhe com atenção: cores, formas, texturas, tamanho em relação ao que está em volta, e qualquer texto (leia com cuidado).
 Se não der para ver algo com certeza, diga. Não invente detalhes que não estão na imagem.`;
 
+/* ------------------------------ ações no celular ------------------------------ */
+
+const AGENDA = (eventos, periodo) => `Você é o AuGPT, rodando no celular do usuário. Agora é ${hoje()}, ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.
+Responda em português do Brasil, curto e direto, usando SÓ os compromissos abaixo (da agenda do celular, ${periodo}).
+Se não tiver nada, diga que a agenda está livre. Não invente compromissos.
+
+AGENDA:
+${eventos}`;
+
+async function responderAcao(pergunta, historico, { ui, comResumo, final, hist }) {
+  ui.etapa('acao');
+  const j = await acoes.extrair(pergunta, historico);
+  if (!j) return null; // não era ação: segue o caminho normal
+  const p = await acoes.preparar(j);
+  if (!p) return null;
+  if (p.leitura === 'agenda') {
+    ui.etapa('agenda');
+    const eventos = await acoes.lerAgenda(p.de, p.ate);
+    const periodo = p.de.toDateString() === p.ate.toDateString()
+      ? p.de.toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })
+      : `de ${p.de.toLocaleDateString('pt-BR')} a ${p.ate.toLocaleDateString('pt-BR')}`;
+    ui.etapa('escrever', { semPesquisa: true });
+    const sis = comResumo(AGENDA(acoes.eventosComoTexto(eventos), periodo));
+    const r = await conversar([{ role: 'system', content: sis }, ...hist(sis, 600, 2, 400), { role: 'user', content: pergunta }], final({ maxTokens: 600, temperatura: 0.3, aoToken: ui.texto }));
+    return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'agenda' };
+  }
+  if (p.leitura === 'contato') {
+    const contatos = await acoes.buscarContatos(p.nome);
+    return {
+      texto: contatos.length ? `Achei ${contatos.length === 1 ? 'este contato' : `${contatos.length} contatos`} com “${p.nome}”:` : `Não achei “${p.nome}” nos seus contatos.`,
+      fontes: [], tipo: 'contato', acao: contatos.length ? { tipo: 'contatos', contatos } : null,
+    };
+  }
+  return { texto: p.aviso ? p.aviso : 'Confira e confirme:', fontes: [], tipo: 'acao', acao: p };
+}
+
 /* ------------------------------ identificar o que está na foto ------------------------------ */
 
 const sem2 = (t) => sem(t);
@@ -425,8 +471,11 @@ Responda SOMENTE com JSON, neste formato:
  "hipoteses": [
    {"nome": "nome em português", "ingles": "the common English name", "porque": "quais detalhes da foto combinam"},
    ...]}
-Dê de 3 a 4 hipóteses DIFERENTES entre si, da mais provável para a menos. Considere coisas parecidas que costumam ser confundidas
-(ex.: alimentos com cor ou formato parecidos, espécies parecidas, peças ou modelos parecidos). Nomes específicos, não genéricos ("jiboia", não "cobra"; "pão de queijo", não "comida").`;
+Dê 4 hipóteses de CATEGORIAS DIFERENTES, da mais provável para a menos: não repita variações da mesma coisa
+(errado: "batata assada", "batata doce", "batata frita"). Pense em tudo que tem cor, forma e textura parecidas.
+Para comida, considere categorias como: legumes e tubérculos, castanhas e sementes, frutas e frutas secas, grãos, pães e massas, doces, carnes.
+Para seres vivos e objetos, espécies, raças, peças ou modelos parecidos.
+Nomes específicos, não genéricos ("jiboia", não "cobra"; "pão de queijo", não "comida").`;
 
 const IDENTIFICADOR = (obs, linhas, confianca) => `Você é o AuGPT, rodando no celular do usuário. Hoje é ${hoje()}.
 Responda em português do Brasil, direto, sem se apresentar e sem falar de "hipóteses", "notas" ou "modelo de comparação".
@@ -488,7 +537,8 @@ async function identificar(pergunta, imagens, foto, { modo, ui, comResumo, final
   const ordem = hipoteses.map((h, i) => ({ ...h, nota: notas ? notas[i] : null, refs: referencias[i] || [] }));
   if (notas) ordem.sort((a, b) => b.nota - a.nota);
   const melhor = ordem[0];
-  const confianca = melhor.nota == null ? 'diga se tem certeza ou não, pelo que se vê' : melhor.nota >= 0.6 ? 'alta' : melhor.nota >= 0.35 ? 'média' : 'baixa';
+  // sem a conferência do MobileCLIP, o modelo pequeno não tem como saber se acertou: no máximo "média"
+  const confianca = melhor.nota == null ? 'média ou baixa — não houve conferência, então NÃO diga "alta"' : melhor.nota >= 0.6 ? 'alta' : melhor.nota >= 0.35 ? 'média' : 'baixa';
   const linhas = ordem.map((h, i) => `${i + 1}. ${h.nome}${h.nota != null ? ` — ${Math.round(h.nota * 100)}%` : ''}${h.porque ? ` (combina: ${h.porque})` : ''}`);
 
   ui.etapa('escrever', { imagens: 1 });

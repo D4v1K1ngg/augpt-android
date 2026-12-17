@@ -15,6 +15,7 @@ import * as sx from '../searxng.js';
 import * as supertonic from '../supertonic.js';
 import * as embeddings from '../embeddings.js';
 import * as visaoClip from '../visao.js';
+import * as acoesCel from '../acoes.js';
 import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
@@ -54,6 +55,7 @@ const SECOES = [
   ['geracao', 'Geração', 'Temperatura, top-k, instruções… por modelo', ICONES.ajustes || ICONES.engrenagem],
   ['pesquisa', 'Pesquisa', 'Profundidade e SearXNG', ICONES.lupa],
   ['imagens', 'Imagens', 'Detalhe e identificação de fotos', ICONES.imagem],
+  ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app || ICONES.raio],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
   ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
   ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
@@ -562,6 +564,46 @@ const paginaImagens = {
   },
 };
 
+
+/* ------------------------------ integrações com o celular ------------------------------ */
+
+const paginaIntegracoes = {
+  titulo: 'Integrações',
+  async desenhar(el) {
+    const p = await acoesCel.permissoes();
+    const perm = (qual, nome, texto) => `<div class="cartao-modelo"><div class="cab"><strong>${nome}</strong>${p[qual] ? '<span class="selo">permitido</span>' : '<span class="selo cpu">sem permissão</span>'}</div>
+      <p>${texto}</p>${p[qual] ? '' : `<button class="botao pequeno" data-pedir="${qual}" type="button">Permitir</button>`}</div>`;
+    el.innerHTML = `
+      ${campo('Ações no celular', 'O AuGPT entende pedidos como os de baixo e mostra um cartão. Nada é feito sem você tocar em Confirmar', chave('chAcoes', cfg.acoesCelular !== false))}
+      <div class="exemplos">
+        <p>“Me acorda às 6:30 de segunda a sexta”</p>
+        <p>“Timer de 12 minutos pro bolo”</p>
+        <p>“Me lembra de pagar a conta sexta às 9h”</p>
+        <p>“Marca dentista dia 20 às 14h”</p>
+        <p>“Manda pro Djeison que chego às 19h”</p>
+        <p>“Liga pra mãe” · “Qual o número do João?”</p>
+        <p>“Como chego no shopping pelo Waze”</p>
+        <p>“Toca Charlie Brown Jr no Spotify” · “Abre o Instagram”</p>
+        <p>“O que tenho amanhã?”</p>
+      </div>
+      <h3>Permissões</h3>
+      ${perm('agenda', 'Agenda', 'Para responder “o que tenho hoje/amanhã?”. Criar eventos não precisa: a agenda abre preenchida para você salvar.')}
+      ${perm('contatos', 'Contatos', 'Para achar o número quando você pede para mandar mensagem ou ligar para alguém. Sem ela, o WhatsApp abre para você escolher a conversa.')}
+      <p class="sx-nota">Tudo fica no aparelho: a agenda e os contatos só são lidos na hora do pedido e não saem do celular.</p>`;
+    $('chAcoes').onchange = (e) => { cfg.acoesCelular = e.target.checked; salvarCfg(); };
+    el.querySelectorAll('[data-pedir]').forEach((b) => {
+      b.onclick = async () => {
+        const ok = await acoesCel.pedir(b.dataset.pedir);
+        if (!ok) {
+          aviso('O Android não deixou. Abrindo as configurações do app…', 4000);
+          await Nativo.abrirConfiguracoesDoApp().catch(() => {});
+        }
+        redesenharFolha();
+      };
+    });
+  },
+};
+
 /* ------------------------------ teste de velocidade ------------------------------ */
 
 const num = (v, casas = 1) => (v > 0 ? v.toFixed(casas).replace('.', ',') : '—');
@@ -669,5 +711,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, segundo: paginaSegundo, sobre: paginaSobre };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, sobre: paginaSobre };
 export { memoriaNecessaria };

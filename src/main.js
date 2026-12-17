@@ -21,6 +21,7 @@ import { abrirSeletor, configurarSeletor } from './ui/seletor.js';
 import { abrirGaveta, fecharGaveta, gavetaAberta, configurarGaveta } from './ui/gaveta.js';
 import { abrirPrimeirosPassos } from './ui/primeiros.js';
 import * as anexos from './anexos.js';
+import * as acoes from './acoes.js';
 import { Sistema, nativo as sistemaNativo, arquivoComoFile } from './sistema.js';
 
 /** A conversa aberta: { id, titulo, modelo, criada, atualizada, mensagens: [{ role, content, fontes?, info? }] } */
@@ -269,6 +270,83 @@ function blocoPensamento(texto, aberto = false) {
   return d;
 }
 
+/* ------------------------------ cartão de ação no celular ------------------------------ */
+
+const ICONE_ACAO = {
+  alarme: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M5 3 2 6M19 3l3 3"/></svg>',
+  timer: '<svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 13V9M10 2h4"/></svg>',
+  agenda: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+  mensagem: '<svg viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+  telefone: '<svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
+  mapa: '<svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+  musica: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
+  app: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
+};
+
+/** Cartão da ação: mostra o que vai ser feito; só faz depois do "Confirmar". */
+function cartaoAcao(m) {
+  const a = m.acao;
+  const d = document.createElement('div');
+  d.className = 'cartao-acao';
+  const salvar = () => conv.salvar(atual).catch(() => {});
+
+  if (a.tipo === 'contatos') {
+    d.innerHTML = a.contatos.map((c, ci) => `<div class="contato"><b>${esc(c.nome)}</b>${c.numeros.map((n, ni) => `
+      <div class="numero"><span>${esc(n.numero)} <small>${esc(n.tipo || '')}</small></span>
+        <button class="botao pequeno secundario" data-c="${ci}" data-n="${ni}" data-faz="ligar" type="button">Ligar</button>
+        <button class="botao pequeno secundario" data-c="${ci}" data-n="${ni}" data-faz="whatsapp" type="button">WhatsApp</button></div>`).join('')}</div>`).join('');
+    d.onclick = async (e) => {
+      const b = e.target.closest('[data-faz]');
+      if (!b) return;
+      const n = a.contatos[b.dataset.c].numeros[b.dataset.n].numero;
+      try {
+        await acoes.executar(b.dataset.faz === 'ligar' ? { tipo: 'ligar', numero: n } : { tipo: 'whatsapp', numero: n.replace(/\D/g, '').replace(/^(?!55)(\d{10,11})$/, '55$1'), texto: '' });
+      } catch (er) { aviso(er.message, 4000); }
+    };
+    return d;
+  }
+
+  const feito = a.estado === 'feito';
+  const cancelado = a.estado === 'cancelado';
+  const escolhas = a.escolhas || [];
+  d.innerHTML = `
+    <div class="acao-cab"><span class="acao-ic">${ICONE_ACAO[a.icone] || ICONE_ACAO.app}</span><b>${esc(a.titulo)}</b></div>
+    ${a.editavel !== undefined && !feito && !cancelado ? `<textarea class="caixa-texto acao-texto" rows="3">${esc(a.editavel)}</textarea>` : ''}
+    ${(a.editavel !== undefined && !feito && !cancelado ? a.linhas.slice(1) : a.linhas).map((l) => `<p class="acao-linha">${esc(l)}</p>`).join('')}
+    ${escolhas.length > 1 && !feito && !cancelado ? `<div class="acao-escolhas">${escolhas.map((c, i) => `<label><input type="radio" name="esc${m.id || ''}${a.titulo.length}" value="${i}" ${i === (a.escolhido || 0) ? 'checked' : ''}> ${esc(c.nome)} · ${esc(c.numero)}${c.tipo ? ` <small>${esc(c.tipo)}</small>` : ''}</label>`).join('')}</div>` : ''}
+    ${a.aviso ? `<p class="acao-aviso">${esc(a.aviso)}</p>` : ''}
+    ${feito ? '<p class="acao-estado ok">Feito ✓</p>' : cancelado ? '<p class="acao-estado">Cancelado</p>' : `<div class="botoes">
+      ${a.nativo ? '<button class="botao pequeno" data-a="ok" type="button">Confirmar</button>' : ''}
+      <button class="botao pequeno secundario" data-a="nao" type="button">Cancelar</button>
+      ${/permissão/i.test(a.aviso || '') ? '<button class="botao pequeno secundario" data-a="ajustes" type="button">Permitir</button>' : ''}</div>`}`;
+  d.onclick = async (e) => {
+    const b = e.target.closest('[data-a]');
+    if (!b) return;
+    if (b.dataset.a === 'ajustes') return abrirAjustes('integracoes');
+    if (b.dataset.a === 'nao') { a.estado = 'cancelado'; salvar(); d.replaceWith(cartaoAcao(m)); return; }
+    const params = { ...a.nativo };
+    const marcado = d.querySelector('.acao-escolhas input:checked');
+    if (marcado) {
+      const c = escolhas[Number(marcado.value)];
+      a.escolhido = Number(marcado.value);
+      params.numero = params.tipo === 'whatsapp' ? c.numero.replace(/\D/g, '').replace(/^(?!55)(\d{10,11})$/, '55$1') : c.numero;
+    }
+    const caixa = d.querySelector('.acao-texto');
+    if (caixa) { params.texto = caixa.value; a.editavel = caixa.value; a.linhas[0] = `“${caixa.value}”`; }
+    b.disabled = true;
+    try {
+      await acoes.executar(params);
+      a.estado = 'feito';
+      salvar();
+      d.replaceWith(cartaoAcao(m));
+    } catch (er) {
+      b.disabled = false;
+      aviso(er.message, 5000);
+    }
+  };
+  return d;
+}
+
 /** "Comparado com": as possibilidades com a semelhança medida e as fotos de referência. */
 function blocoIdentificacao(lista) {
   const d = document.createElement('details');
@@ -289,6 +367,7 @@ function desenharResposta(m) {
   el.innerHTML = `<div class="resposta">${md(m.content, m.fontes)}</div>`;
   if (m.pensamento) el.prepend(blocoPensamento(m.pensamento));
   if (m.identificacao?.length) el.append(blocoIdentificacao(m.identificacao));
+  if (m.acao) el.append(cartaoAcao(m));
   if (m.fontes?.length) el.append(cartoesFontes(m.fontes));
   el.append(barraAcoes(m));
   $('conversa').append(el);
@@ -523,6 +602,8 @@ function criarCockpit(el) {
       }
       if (nome === 'ver') passo('ver', dados.imagens > 1 ? `Olhando ${dados.imagens} imagens` : 'Olhando a imagem');
       if (nome === 'observar') passo('observar', 'Observando a foto com atenção');
+      if (nome === 'acao') passo('acao', 'Preparando a ação no celular');
+      if (nome === 'agenda') passo('agenda', 'Lendo a sua agenda');
       if (nome === 'hipoteses') {
         const e = passo('hipoteses', 'Possibilidades');
         dados.nomes.forEach((n) => etiqueta(e, n));
@@ -609,7 +690,7 @@ async function enviar(texto) {
     let inicioPensa = 0;
     const r = await responder(texto, atual.mensagens, {
       modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
-      pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()),
+      pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); },
       pensamento: (t) => {
@@ -635,7 +716,7 @@ async function enviar(texto) {
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
     const nomeModelo = modeloAtual()?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
-    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}) };
+    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}) };
     if (blocoPensa) {
       blocoPensa.classList.remove('ativo');
       blocoPensa.open = false;
@@ -648,6 +729,7 @@ async function enviar(texto) {
     caixa.classList.remove('cursor');
     caixa.innerHTML = md(final, r.fontes);
     if (r.identificacao?.length) el.append(blocoIdentificacao(r.identificacao));
+    if (resposta.acao) el.append(cartaoAcao(resposta));
     if (r.fontes?.length) el.append(cartoesFontes(r.fontes));
     el.append(barraAcoes(resposta));
     rolar();

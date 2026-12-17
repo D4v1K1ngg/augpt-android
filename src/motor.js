@@ -251,6 +251,14 @@ async function demo(mensagens, aoToken, opcoes = {}) {
     texto = JSON.stringify({ pesquisar: true, consultas: [ultima.slice(0, 60), `${ultima.slice(0, 40)} reddit`] });
     return { texto, tokens: 20, porSegundo: 30 };
   }
+  if (/AÇÕES no celular/.test(sistema)) {
+    const t = ultima.toLowerCase();
+    const j = /acorda|alarme/.test(t) ? { acao: 'alarme', hora: 6, minuto: 30, rotulo: '', dias: [2, 3, 4, 5, 6] }
+      : /manda|mensagem/.test(t) ? { acao: 'mensagem', para: 'Djeison', texto: 'Chego às 19h!', app: 'whatsapp' }
+        : /tenho/.test(t) ? { acao: 'agenda', de: new Date().toISOString().slice(0, 10), ate: new Date().toISOString().slice(0, 10) }
+          : /numero|número/.test(t) ? { acao: 'contato', nome: 'João' } : { acao: 'nenhuma' };
+    return { texto: JSON.stringify(j), tokens: 20, porSegundo: 30 };
+  }
   if (/identifica o que aparece em fotos/i.test(sistema)) {
     texto = JSON.stringify({ descricao: 'Pedaços ovais com casca marrom-escura e miolo claro, num pote rosa.', hipoteses: [{ nome: 'castanha-do-pará', ingles: 'brazil nut', porque: 'casca escura e miolo branco' }, { nome: 'batata assada', ingles: 'roasted potato', porque: 'tom dourado' }, { nome: 'amêndoa', ingles: 'almond', porque: 'formato oval' }] });
     return { texto, tokens: 40, porSegundo: 30 };
