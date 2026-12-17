@@ -1,0 +1,80 @@
+/** Estado compartilhado do app: ajustes salvos, estado da sessão e utilidades pequenas da interface. */
+import { MODELOS } from './modelos.js';
+
+export const $ = (id) => document.getElementById(id);
+export const VERSAO_WEB = '0.3.0';
+
+const PADRAO = {
+  modelo: null,
+  modo: 'auto', // pesquisa: auto | sempre | nunca
+  profundidade: 'normal',
+  threads: 6,
+  contexto: 8192,
+  lerRespostas: 'voz', // nunca | voz (quando a pergunta foi falada) | sempre
+  enviarAoFalar: true,
+  velocidadeVoz: 1.05,
+  extras: [], // modelos adicionados por URL ou importados do celular
+  gpu: true, // Gemma 4 (LiteRT-LM) tenta a GPU primeiro
+  searxng: 'off', // off | termux | externo
+  searxngUrl: '',
+  dadosMoveis: false, // baixar modelos fora do Wi-Fi
+  tamanhoTexto: 'medio', // pequeno | medio | grande
+  velocidades: {}, // tokens/s medidos por modelo neste aparelho: { id: { media, n } }
+};
+
+const ler = (k, p) => { try { return JSON.parse(localStorage.getItem(k)) ?? p; } catch { return p; } };
+export const cfg = { ...PADRAO, ...ler('augpt.cfg', {}) };
+export const salvarCfg = () => localStorage.setItem('augpt.cfg', JSON.stringify(cfg));
+
+export const todosModelos = () => [...MODELOS, ...cfg.extras];
+export const acharModelo = (id) => todosModelos().find((m) => m.id === id) || null;
+export const modeloAtual = () => acharModelo(cfg.modelo);
+
+/** Estado da sessão (não salvo). */
+export const estado = { gerando: false, carregando: false, perguntouFalando: false, searxng: 'off' };
+
+/** Avisos simples entre módulos: ouvir('modelo', fn) / avisar('modelo'). */
+const ouvintes = {};
+export const ouvir = (nome, fn) => { (ouvintes[nome] ||= new Set()).add(fn); return () => ouvintes[nome].delete(fn); };
+export const avisar = (nome, dados) => ouvintes[nome]?.forEach((fn) => { try { fn(dados); } catch (e) { console.error(e); } });
+
+/** Guarda a velocidade medida (média móvel) para mostrar no seletor de modelos. */
+export function registrarVelocidade(id, porSegundo) {
+  if (!id || !(porSegundo > 0) || !isFinite(porSegundo)) return;
+  const v = cfg.velocidades[id] || { media: 0, n: 0 };
+  v.n = Math.min(v.n + 1, 10);
+  v.media += (porSegundo - v.media) / v.n;
+  cfg.velocidades[id] = v;
+  salvarCfg();
+}
+
+export function aviso(texto, ms = 2600) {
+  const el = $('aviso');
+  el.textContent = texto;
+  el.classList.add('ver');
+  clearTimeout(aviso.t);
+  aviso.t = setTimeout(() => el.classList.remove('ver'), ms);
+}
+
+export const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${Math.round(b / 1e6)} MB`);
+
+export const ICONES = {
+  falar: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
+  copiar: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
+  refazer: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5"/></svg>',
+  seta: '<svg class="seta" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>',
+  direita: '<svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>',
+  voltar: '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>',
+  fechar: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>',
+  lixo: '<svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
+  lapis: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  chip: '<svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>',
+  modelos: '<svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/></svg>',
+  lupa: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  onda: '<svg viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2"/></svg>',
+  pincel: '<svg viewBox="0 0 24 24"><path d="M14 4l6 6-8 8H6v-6z"/><path d="M4 20l2-2"/></svg>',
+  engrenagem: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
+  info: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>',
+  baixar: '<svg viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+  pasta: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+};

@@ -5,14 +5,13 @@
 import { Capacitor } from '@capacitor/core';
 import { initLlama } from 'llama-cpp-capacitor';
 import { Filesystem, Directory } from '@capacitor/filesystem';
-import { FileTransfer } from '@capacitor/file-transfer';
 import { Nativo } from './nativo.js';
 import { montarPrompt } from './modelos.js';
 
 export const nativo = Capacitor.isNativePlatform();
 const PASTA = 'modelos';
 const rel = (arquivo) => `${PASTA}/${arquivo}`;
-const demoBaixados = new Set(JSON.parse(localStorage.getItem('augpt.demo.baixados') || '[]'));
+const demoBaixados = () => new Set(JSON.parse(localStorage.getItem('augpt.demo.baixados') || '[]'));
 
 /* ------------------------------ arquivos ------------------------------ */
 
@@ -23,7 +22,7 @@ async function uri(arquivo) {
 
 /** Tamanho em bytes do modelo já baixado, ou 0. */
 export async function baixado(m) {
-  if (!nativo) return demoBaixados.has(m.id) ? 1 : 0;
+  if (!nativo) return demoBaixados().has(m.id) ? 1 : 0;
   try {
     const s = await Filesystem.stat({ path: rel(m.arquivo), directory: Directory.External });
     return s.size > 1e6 ? s.size : 0;
@@ -32,35 +31,9 @@ export async function baixado(m) {
   }
 }
 
-/**
- * Baixa direto do Hugging Face para a pasta do app (Android/data/com.d4v1k1ngg.augpt/files/modelos).
- * Baixa como ".parcial" e só renomeia no fim, para um download interrompido nunca parecer um modelo pronto.
- */
-export async function baixar(m, aoProgresso) {
-  if (!nativo) {
-    for (let p = 0; p <= 100; p += 5) { aoProgresso(p / 100, p * 25e6, 2.5e9); await new Promise((r) => setTimeout(r, 60)); }
-    demoBaixados.add(m.id);
-    localStorage.setItem('augpt.demo.baixados', JSON.stringify([...demoBaixados]));
-    return;
-  }
-  await Filesystem.mkdir({ path: PASTA, directory: Directory.External, recursive: true }).catch(() => {});
-  const parcial = `${m.arquivo}.parcial`;
-  await Filesystem.deleteFile({ path: rel(parcial), directory: Directory.External }).catch(() => {});
-  const destino = await uri(parcial);
-  const ouvinte = await FileTransfer.addListener('progress', (p) => {
-    if (p.type === 'download' && p.url === m.url && p.contentLength > 0) aoProgresso(p.bytes / p.contentLength, p.bytes, p.contentLength);
-  });
-  try {
-    await FileTransfer.downloadFile({ url: m.url, path: destino, progress: true });
-  } finally {
-    ouvinte.remove();
-  }
-  await Filesystem.rename({ from: rel(parcial), to: rel(m.arquivo), directory: Directory.External, toDirectory: Directory.External });
-}
-
 export async function apagar(m) {
   if (carregado?.id === m.id) await descarregar();
-  if (!nativo) { demoBaixados.delete(m.id); localStorage.setItem('augpt.demo.baixados', JSON.stringify([...demoBaixados])); return; }
+  if (!nativo) { const d = demoBaixados(); d.delete(m.id); localStorage.setItem('augpt.demo.baixados', JSON.stringify([...d])); return; }
   await Filesystem.deleteFile({ path: rel(m.arquivo), directory: Directory.External }).catch(() => {});
 }
 

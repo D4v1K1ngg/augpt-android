@@ -5,7 +5,11 @@ name: Gerar APK
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   apk:
@@ -20,6 +24,8 @@ jobs:
     timeout-minutes: 60
     env:
       AUGPT_LLAMA_GENERICO: ${{ matrix.variante == 'generico' && '1' || '0' }}
+      AUGPT_VERSAO_CODIGO: ${{ github.run_number }}
+      AUGPT_VERSAO: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('0.3.0-dev.{0}', github.run_number) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -48,16 +54,28 @@ jobs:
           npm run build
           npx cap sync android
 
+      # APK de release assinado sempre com a mesma chave: uma versão nova instala por cima da antiga
       - name: Compilar APK
         working-directory: android
+        env:
+          SENHA_OFICIAL: ${{ secrets.ANDROID_KEYSTORE_SENHA }}
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          if [ -n "$SENHA_OFICIAL" ]; then
+            export AUGPT_KEYSTORE="$PWD/assinatura/augpt-release.jks" AUGPT_KEYSTORE_SENHA="$SENHA_OFICIAL"
+            echo "Assinando com a chave oficial"
+          else
+            export AUGPT_KEYSTORE="$PWD/assinatura/augpt-teste.jks" AUGPT_KEYSTORE_SENHA="augpt-teste"
+            echo "::warning::Secret ANDROID_KEYSTORE_SENHA não configurado: assinando com a chave de TESTE"
+          fi
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          mkdir -p ../saida
+          cp app/build/outputs/apk/release/app-release.apk "../saida/AuGPT-$AUGPT_VERSAO-${{ matrix.variante }}.apk"
 
       # diagnóstico: quais bibliotecas nativas entraram no APK e do que a do llama.cpp depende
       - name: Conferir o APK
         run: |
-          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          APK=$(ls saida/*.apk)
           unzip -l "$APK" | grep -E "lib/" | awk '{print $1, $4}'
           unzip -p "$APK" lib/arm64-v8a/libllama-cpp-arm64.so > /tmp/llama.so
           READELF=$(ls "$ANDROID_HOME"/ndk/29.0.13113456/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf)
@@ -76,5 +94,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: AuGPT-apk-${{ matrix.variante }}
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: saida/*.apk
           retention-days: 30
+
+      # tag vX.Y.Z → cria/atualiza o Release com os dois APKs
+      - name: Publicar no Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "AuGPT Android $GITHUB_REF_NAME" --notes "Baixe o **otimizado** para celulares recentes (com i8mm, ex.: S26 Ultra) ou o **genérico** para os demais."
+          gh release upload "$GITHUB_REF_NAME" saida/*.apk --clobber

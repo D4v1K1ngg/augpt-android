@@ -1,0 +1,359 @@
+/**
+ * Ajustes em páginas: Modelos · Pesquisa · Voz e áudio · Aparência · Avançado · Sobre.
+ */
+import { $, cfg, salvarCfg, todosModelos, acharModelo, estado, aviso, gb, ICONES, ouvir as ouvirEvento, avisar, VERSAO_WEB } from '../estado.js';
+import { esc } from '../md.js';
+import { modeloDaUrl } from '../modelos.js';
+import * as motor from '../motor.js';
+import * as dl from '../downloads.js';
+import { aparelho, avaliar, recomendar, ROTULO_NIVEL, memoriaNecessaria } from '../aparelho.js';
+import { PROFUNDIDADE } from '../agente.js';
+import { falar } from '../voz.js';
+import * as sx from '../searxng.js';
+import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
+
+let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
+export const configurarAjustes = (a) => { acoes = a; };
+
+/* ------------------------------ peças ------------------------------ */
+
+function segmentado(nome, opcoes, atual) {
+  return `<div class="segmentado" data-campo="${nome}">${opcoes.map(([v, r]) => `<button type="button" data-v="${v}" class="${String(v) === String(atual) ? 'sel' : ''}">${r}</button>`).join('')}</div>`;
+}
+const campo = (rotulo, dica, controle) => `<div class="campo"><label>${rotulo}${dica ? `<small>${dica}</small>` : ''}</label>${controle}</div>`;
+const chave = (id, ligado) => `<input class="chave" id="${id}" type="checkbox" ${ligado ? 'checked' : ''}>`;
+
+/** Liga os segmentados de uma página: ao tocar, grava em cfg[campo] e chama aoMudar(campo). */
+function ligarSegmentados(el, aoMudar) {
+  el.querySelectorAll('.segmentado').forEach((seg) => {
+    seg.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      const c = seg.dataset.campo;
+      cfg[c] = ['threads', 'contexto'].includes(c) ? Number(b.dataset.v) : b.dataset.v;
+      salvarCfg();
+      seg.querySelectorAll('button').forEach((x) => x.classList.toggle('sel', x === b));
+      aoMudar?.(c);
+      avisar('ajustes', c);
+    };
+  });
+}
+
+const selo = (nivel) => (nivel && ROTULO_NIVEL[nivel] ? `<span class="nivel nivel-${nivel}">${ROTULO_NIVEL[nivel]}</span>` : '');
+const velocidade = (id) => (cfg.velocidades[id]?.media ? `${cfg.velocidades[id].media.toFixed(1)} tok/s neste celular` : '');
+
+/* ------------------------------ início ------------------------------ */
+
+const SECOES = [
+  ['modelos', 'Modelos', 'Baixar, importar e escolher', ICONES.modelos],
+  ['pesquisa', 'Pesquisa', 'Profundidade e SearXNG', ICONES.lupa],
+  ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
+  ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
+  ['avancado', 'Avançado', 'GPU, núcleos e memória', ICONES.engrenagem],
+  ['sobre', 'Sobre', 'Versão, aparelho e dados', ICONES.info],
+];
+
+export const paginaInicio = {
+  titulo: 'Ajustes',
+  desenhar(el) {
+    el.innerHTML = `<div class="menu-secoes">${SECOES.map(([id, t, d, ic]) => `
+      <button class="item-secao" data-secao="${id}" type="button"><span class="ic">${ic}</span><span class="txt"><b>${t}</b><small>${d}</small></span>${ICONES.direita}</button>`).join('')}</div>`;
+    el.onclick = (e) => {
+      const id = e.target.closest('[data-secao]')?.dataset.secao;
+      if (id) empurrar(PAGINAS[id]);
+    };
+  },
+};
+
+export const abrirAjustes = (secao) => {
+  abrirFolha(paginaInicio);
+  if (secao) empurrar(PAGINAS[secao]);
+};
+
+/* ------------------------------ modelos ------------------------------ */
+
+let desligarDl = null;
+
+export const paginaModelos = {
+  titulo: 'Modelos',
+  aoSair() { desligarDl?.(); desligarDl = null; },
+  async desenhar(el) {
+    const a = await aparelho();
+    const lista = todosModelos();
+    const tamanhos = await Promise.all(lista.map((m) => motor.baixado(m)));
+    const rec = recomendar(lista, a);
+    const livre = await dl.espacoLivre();
+    const cartoes = lista.map((m, i) => {
+      const tem = tamanhos[i] > 0;
+      const emUso = cfg.modelo === m.id && tem;
+      const av = avaliar(m, a);
+      let botoes;
+      if (dl.baixando(m.id)) {
+        const p = dl.progresso(m.id);
+        botoes = `<div class="dl"><div class="barra"><i style="width:${((p?.p || 0) * 100).toFixed(1)}%"></i></div>
+          <div class="dl-linha"><span class="progresso-txt">${esc(dl.textoProgresso(m.id) || 'Começando…')}</span><button class="botao pequeno perigo" data-cancelar="${m.id}" type="button">Cancelar</button></div></div>`;
+      } else if (tem) {
+        botoes = `${emUso ? '<span class="selo">em uso</span>' : `<button class="botao pequeno" data-usar="${m.id}" type="button">Usar</button>`}
+          <button class="botao pequeno perigo" data-apagar="${m.id}" type="button">Apagar</button>`;
+      } else {
+        const bloqueado = av.nivel === 'nao-cabe' || av.nivel === 'incompativel';
+        botoes = `<button class="botao pequeno ${bloqueado ? 'secundario' : ''}" data-baixar="${m.id}" type="button">Baixar${m.gb ? ` · ${m.gb} GB` : ''}</button>`;
+      }
+      return `<div class="cartao-modelo ${emUso ? 'em-uso' : ''}" data-id="${m.id}">
+        <div class="cab"><strong>${esc(m.nome)}</strong>${m.motor === 'litert' ? '<span class="selo">GPU</span>' : '<span class="selo cpu">CPU</span>'}${rec?.id === m.id ? '<span class="selo rec">Recomendado</span>' : ''}<span class="tam">${m.gb ? `${m.gb} GB` : tem ? gb(tamanhos[i]) : ''}</span></div>
+        <p>${esc(m.desc)}</p>
+        <p class="compat">${selo(av.nivel)} ${esc(av.texto)}${velocidade(m.id) ? ` · ${velocidade(m.id)}` : ''}</p>
+        <div class="botoes">${botoes}</div>
+      </div>`;
+    }).join('');
+
+    el.innerHTML = `
+      <p class="nota-aparelho">${esc(a.fabricante)} ${esc(a.modelo)} · ${(a.ramTotal / 1e9).toFixed(0)} GB de RAM${livre != null ? ` · ${gb(livre)} livres` : ''}</p>
+      ${cartoes}
+      <h3>Outros modelos</h3>
+      <div class="url-linha"><input id="urlModelo" type="url" placeholder="URL de um .gguf ou .litertlm do Hugging Face"><button class="botao pequeno secundario" id="addUrl" type="button">Adicionar</button></div>
+      <button class="botao pequeno secundario largo" id="importar" type="button">${ICONES.pasta} Importar arquivo do celular</button>
+      <p class="progresso-txt" id="importando"></p>
+      ${campo('Baixar com dados móveis', 'Desligado: os modelos só baixam no Wi-Fi', chave('chDados', cfg.dadosMoveis))}`;
+
+    el.onclick = async (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      try {
+        if (b.dataset.baixar) {
+          const m = acharModelo(b.dataset.baixar);
+          const av = avaliar(m, a);
+          if ((av.nivel === 'nao-cabe' || av.nivel === 'incompativel') && !confirm(`${av.texto}\n\nBaixar mesmo assim?`)) return;
+          await dl.iniciar(m);
+          if (!cfg.dadosMoveis) aviso('Baixando só no Wi-Fi. Dá para mudar logo abaixo.', 3500);
+        }
+        if (b.dataset.cancelar) await dl.cancelar(b.dataset.cancelar);
+        if (b.dataset.usar) { await acoes.trocarModelo?.(b.dataset.usar); }
+        if (b.dataset.apagar) {
+          const m = acharModelo(b.dataset.apagar);
+          if (!confirm(`Apagar ${m.nome} do celular?`)) return;
+          await motor.apagar(m);
+          if (m.personalizado) cfg.extras = cfg.extras.filter((x) => x.id !== m.id);
+          if (cfg.modelo === m.id) cfg.modelo = null;
+          salvarCfg();
+          avisar('modelo');
+        }
+        if (b.id === 'addUrl') {
+          const m = modeloDaUrl($('urlModelo').value);
+          if (!m) return aviso('Cole uma URL https que termine em .gguf ou .litertlm');
+          if (!acharModelo(m.id)) cfg.extras.push(m);
+          salvarCfg();
+        }
+        if (b.id === 'importar') {
+          const txt = $('importando');
+          txt.textContent = 'Escolha o arquivo…';
+          const r = await dl.importar((bytes, total) => { txt.textContent = `Copiando… ${gb(bytes)}${total > 0 ? ` de ${gb(total)}` : ''}`; });
+          const m = modeloDaUrl(`https://importado/${encodeURIComponent(r.arquivo)}`);
+          m.url = '';
+          m.desc = 'Importado do celular.';
+          m.gb = Math.round((r.bytes / 1e9) * 100) / 100;
+          cfg.extras = cfg.extras.filter((x) => x.id !== m.id).concat(m);
+          salvarCfg();
+          aviso(`${m.nome} importado`);
+        }
+      } catch (er) {
+        aviso(er.message || String(er), 5000);
+      }
+      redesenharFolha();
+    };
+    $('chDados').onchange = (e) => { cfg.dadosMoveis = e.target.checked; salvarCfg(); };
+
+    // progresso ao vivo, sem redesenhar a página inteira a cada passo
+    desligarDl?.();
+    const offDl = ouvirEvento('downloads', () => {
+      if (paginaAtual() !== paginaModelos) return;
+      let mudouEstado = false;
+      document.querySelectorAll('.cartao-modelo').forEach((card) => {
+        const id = card.dataset.id;
+        const temBarra = !!card.querySelector('.barra');
+        if (temBarra !== dl.baixando(id)) { mudouEstado = true; return; }
+        if (!temBarra) return;
+        card.querySelector('.barra i').style.width = `${((dl.progresso(id)?.p || 0) * 100).toFixed(1)}%`;
+        card.querySelector('.progresso-txt').textContent = dl.textoProgresso(id) || 'Começando…';
+      });
+      if (mudouEstado) redesenharFolha();
+    });
+    const offModelo = ouvirEvento('modelo', () => { if (paginaAtual() === paginaModelos) redesenharFolha(); });
+    desligarDl = () => { offDl(); offModelo(); };
+  },
+};
+
+/* ------------------------------ pesquisa ------------------------------ */
+
+const paginaPesquisa = {
+  titulo: 'Pesquisa',
+  desenhar(el) {
+    el.innerHTML = `
+      ${campo('Quando pesquisar', 'Auto: o AuGPT decide se a pergunta precisa da web', segmentado('modo', [['auto', 'Auto'], ['sempre', 'Sempre'], ['nunca', 'Nunca']], cfg.modo))}
+      ${campo('Profundidade', 'Mais páginas = resposta melhor, mas mais lenta', segmentado('profundidade', Object.entries(PROFUNDIDADE).map(([k, v]) => [k, v.nome]), cfg.profundidade))}
+      <h3>SearXNG (opcional)</h3>
+      <p class="sx-nota">Junta Google, Brave, DuckDuckGo e outros numa busca só. Sem ele, o AuGPT usa DuckDuckGo e Bing.</p>
+      ${campo('Usar SearXNG', '', segmentado('searxng', [['off', 'Não'], ['termux', 'Termux'], ['externo', 'Servidor']], cfg.searxng))}
+      <div id="painelSearxng"></div>`;
+    ligarSegmentados(el, (c) => {
+      if (c === 'searxng') { desenharPainelSearxng(); acoes.prepararSearxng?.(); }
+    });
+    desenharPainelSearxng();
+  },
+};
+
+async function desenharPainelSearxng() {
+  const p = $('painelSearxng');
+  if (!p) return;
+  if (cfg.searxng === 'off') { p.innerHTML = ''; return; }
+  if (cfg.searxng === 'externo') {
+    p.innerHTML = `<div class="sx-caixa">
+      <div class="url-linha"><input id="sxUrl" type="url" inputmode="url" placeholder="http://192.168.0.10:8888" value="${esc(cfg.searxngUrl)}"><button class="botao pequeno secundario" data-sx="testar" type="button">Salvar e testar</button></div>
+      <p class="sx-nota">Ex.: o SearXNG do seu PC. Ele precisa escutar na rede (bind_address 0.0.0.0) e ter o formato <code>json</code> ligado. Fora de casa, use o endereço do Tailscale.</p>
+      <p class="sx-status" id="sxStatus">${{ ok: '✅ Respondendo', fora: '❌ Não respondeu', iniciando: 'Testando…' }[estado.searxng] || ''}</p>
+    </div>`;
+  } else {
+    p.innerHTML = '<div class="sx-caixa"><p class="sx-nota">Verificando o Termux…</p></div>';
+    let e = { instalado: false, permissao: false, rodando: false };
+    try { e = await sx.estado(); } catch (er) { console.warn(er); }
+    const marca = (ok) => `<span class="sx-marca ${ok ? 'ok' : ''}">${ok ? '✓' : ''}</span>`;
+    p.innerHTML = `<div class="sx-caixa"><ol class="sx-passos">
+      <li>${marca(e.instalado)}<div><b>Instalar o Termux</b><small>Use a versão do F-Droid (a da Play Store não aceita comandos de outros apps).</small>
+        ${e.instalado ? '' : `<a class="botao pequeno" href="${sx.LINK_TERMUX}" target="_blank" rel="noopener">Abrir F-Droid</a>`}</div></li>
+      <li>${marca(e.rodando)}<div><b>Liberar o AuGPT no Termux</b><small>Copie o comando, cole no Termux e aperte Enter. É só uma vez.</small>
+        <span class="sx-botoes"><button class="botao pequeno secundario" data-sx="copiar" type="button">Copiar comando</button><button class="botao pequeno secundario" data-sx="abrir" type="button" ${e.instalado ? '' : 'disabled'}>Abrir Termux</button></span></div></li>
+      <li>${marca(e.permissao)}<div><b>Dar permissão ao AuGPT</b><small>"Executar comandos no ambiente Termux".</small>
+        ${e.permissao ? '' : `<button class="botao pequeno" data-sx="permissao" type="button" ${e.instalado ? '' : 'disabled'}>Permitir</button>`}</div></li>
+      <li>${marca(false)}<div><b>Bateria do Termux sem restrições</b><small>Bateria → Sem restrições. Sem isso o Android fecha o servidor em segundo plano.</small>
+        <button class="botao pequeno secundario" data-sx="bateria" type="button" ${e.instalado ? '' : 'disabled'}>Abrir ajustes do Termux</button></div></li>
+      <li>${marca(e.rodando)}<div><b>SearXNG</b><small>${e.rodando ? 'Rodando no celular ✓' : 'O AuGPT instala tudo sozinho (10–20 min, umas centenas de MB). O Termux abre para você acompanhar.'}</small>
+        <span class="sx-botoes">
+          ${e.rodando ? '' : `<button class="botao pequeno" data-sx="instalar" type="button" ${e.permissao ? '' : 'disabled'}>Instalar</button>`}
+          ${e.rodando ? '<button class="botao pequeno secundario" data-sx="parar" type="button">Parar</button>' : `<button class="botao pequeno secundario" data-sx="iniciar" type="button" ${e.permissao ? '' : 'disabled'}>Iniciar</button>`}
+          <button class="botao pequeno secundario" data-sx="instalar" type="button" ${e.permissao ? '' : 'disabled'}>Reinstalar</button>
+        </span></div></li>
+    </ol></div>`;
+  }
+  p.onclick = (ev) => {
+    const b = ev.target.closest('[data-sx]');
+    if (b) acaoSearxng(b.dataset.sx, b);
+  };
+}
+
+async function acaoSearxng(acao, botao) {
+  try {
+    if (acao === 'copiar') { await navigator.clipboard.writeText(sx.COMANDO_LIBERAR); aviso('Comando copiado — cole no Termux'); return; }
+    if (acao === 'abrir') return sx.abrirTermux();
+    if (acao === 'bateria') return sx.abrirBateriaTermux();
+    if (acao === 'permissao') { const r = await sx.pedirPermissao(); aviso(r.permissao ? 'Permissão concedida' : 'Permissão negada'); }
+    if (acao === 'instalar') { await sx.instalar(); aviso('Instalando no Termux… volte aqui quando aparecer ✅', 5000); }
+    if (acao === 'iniciar') { botao.disabled = true; botao.textContent = 'Iniciando…'; aviso((await acoes.prepararSearxng?.()) ? 'SearXNG rodando' : 'O SearXNG não respondeu. Já instalou?', 4000); }
+    if (acao === 'parar') { await sx.parar(); estado.searxng = 'fora'; avisar('searxng'); }
+    if (acao === 'testar') {
+      cfg.searxngUrl = $('sxUrl').value.trim();
+      salvarCfg();
+      $('sxStatus').textContent = 'Testando…';
+      const ok = await acoes.prepararSearxng?.();
+      $('sxStatus').textContent = ok ? '✅ Respondendo' : '❌ Não respondeu (endereço, rede ou formato json?)';
+      return;
+    }
+  } catch (e) {
+    aviso(/recusou|allow-external/i.test(e.message) ? 'O Termux recusou: cole o comando de liberação no Termux primeiro.' : e.message, 5000);
+  }
+  desenharPainelSearxng();
+}
+
+// ao voltar do Termux para o app, atualiza o painel
+export function painelSearxngVisivel() { return !!$('painelSearxng'); }
+export const atualizarPainelSearxng = () => { if (painelSearxngVisivel()) desenharPainelSearxng(); };
+
+/* ------------------------------ voz ------------------------------ */
+
+const paginaVoz = {
+  titulo: 'Voz e áudio',
+  desenhar(el) {
+    el.innerHTML = `
+      ${campo('Ler respostas em voz alta', '"Quando falo" = só se a pergunta foi por voz', segmentado('lerRespostas', [['nunca', 'Nunca'], ['voz', 'Quando falo'], ['sempre', 'Sempre']], cfg.lerRespostas))}
+      ${campo('Enviar ao terminar de falar', 'Desligado: o texto ditado fica na caixa para você revisar', chave('chEnviar', cfg.enviarAoFalar))}
+      ${campo('Velocidade da voz', `<span id="velTxt">${cfg.velocidadeVoz.toFixed(2)}×</span>`, `<input id="vel" type="range" min="0.7" max="1.6" step="0.05" value="${cfg.velocidadeVoz}">`)}
+      <button class="botao pequeno secundario" id="testarVoz" type="button">${ICONES.falar} Ouvir um teste</button>
+      <p class="sx-nota">A voz é a do Android (Ajustes do sistema → Saída de texto para fala). A voz Supertonic do AuGPT desktop chega numa próxima versão.</p>`;
+    ligarSegmentados(el);
+    $('chEnviar').onchange = (e) => { cfg.enviarAoFalar = e.target.checked; salvarCfg(); };
+    $('vel').oninput = (e) => { cfg.velocidadeVoz = Number(e.target.value); $('velTxt').textContent = `${cfg.velocidadeVoz.toFixed(2)}×`; salvarCfg(); };
+    $('testarVoz').onclick = () => falar('Olá! Esta é a voz que vai ler as respostas do AuGPT.', { velocidade: cfg.velocidadeVoz });
+  },
+};
+
+/* ------------------------------ aparência ------------------------------ */
+
+export function aplicarAparencia() {
+  document.documentElement.dataset.texto = cfg.tamanhoTexto;
+}
+
+const paginaAparencia = {
+  titulo: 'Aparência',
+  desenhar(el) {
+    el.innerHTML = `${campo('Tamanho do texto', 'Vale para as conversas', segmentado('tamanhoTexto', [['pequeno', 'Pequeno'], ['medio', 'Médio'], ['grande', 'Grande']], cfg.tamanhoTexto))}
+      <p class="sx-nota">Tema escuro dourado, o mesmo do AuGPT desktop.</p>`;
+    ligarSegmentados(el, aplicarAparencia);
+  },
+};
+
+/* ------------------------------ avançado ------------------------------ */
+
+const paginaAvancado = {
+  titulo: 'Avançado',
+  async desenhar(el) {
+    const a = await aparelho();
+    el.innerHTML = `
+      <h3>Gemma 4 (LiteRT-LM)</h3>
+      ${campo('Usar a GPU', 'Se a GPU não iniciar, o app usa o processador', chave('chGpu', cfg.gpu))}
+      <h3>llama.cpp (Qwen3, LFM2, .gguf)</h3>
+      ${campo('Núcleos usados', `Este celular tem ${a.nucleos}. Menos núcleos = esquenta menos`, segmentado('threads', [[4, '4'], [6, '6'], [8, '8']], cfg.threads))}
+      <h3>Todos os modelos</h3>
+      ${campo('Memória da conversa', 'Contexto do modelo, em tokens. Mais = lembra mais, gasta mais RAM', segmentado('contexto', [[4096, '4k'], [8192, '8k'], [12288, '12k']], cfg.contexto))}
+      <p class="sx-nota">As mudanças valem a partir do próximo carregamento do modelo.</p>`;
+    ligarSegmentados(el, () => motor.descarregar().then(() => avisar('modelo')));
+    $('chGpu').onchange = (e) => { cfg.gpu = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
+  },
+};
+
+/* ------------------------------ sobre ------------------------------ */
+
+const paginaSobre = {
+  titulo: 'Sobre',
+  async desenhar(el) {
+    const a = await aparelho();
+    const linha = (k, v) => `<div class="linha-info"><span>${k}</span><b>${esc(String(v))}</b></div>`;
+    el.innerHTML = `
+      <div class="info-bloco">
+        ${linha('Versão', `${a.versao} (${a.variante === 'generico' ? 'genérico' : 'otimizado'})`)}
+        ${linha('Interface', VERSAO_WEB)}
+        ${linha('Aparelho', `${a.fabricante} ${a.modelo}`)}
+        ${linha('Processador', `${a.soc || '?'} · ${a.nucleos} núcleos`)}
+        ${linha('Instruções de IA', `${a.dotprod ? 'dotprod ✓' : 'dotprod ✗'} · ${a.i8mm ? 'i8mm ✓' : 'i8mm ✗'}`)}
+        ${linha('GPU', a.gpu || '?')}
+        ${linha('RAM', `${(a.ramTotal / 1e9).toFixed(1)} GB`)}
+        ${linha('Android', `${a.android} (API ${a.api})`)}
+      </div>
+      <button class="botao pequeno secundario" id="copiarDiag" type="button">${ICONES.copiar} Copiar diagnóstico</button>
+      <h3>Dados</h3>
+      <button class="botao pequeno perigo" id="limparConversas" type="button">Apagar todas as conversas</button>
+      <p class="rodape-ajustes">Tudo roda no aparelho; só a pesquisa usa a internet. Os modelos ficam em Android/data/com.d4v1k1ngg.augpt/files/modelos.</p>`;
+    $('copiarDiag').onclick = async () => {
+      const carregado = motor.modeloCarregado();
+      const txt = `AuGPT ${a.versao} (${a.variante}) · ${a.fabricante} ${a.modelo} · ${a.soc} · ${(a.ramTotal / 1e9).toFixed(1)} GB · Android ${a.android} · i8mm ${a.i8mm} · GPU ${a.gpu} · modelo ${carregado || '-'} (${motor.backendCarregado() || '-'})`;
+      await navigator.clipboard?.writeText(txt).catch(() => {});
+      aviso('Diagnóstico copiado');
+    };
+    $('limparConversas').onclick = async () => {
+      if (!confirm('Apagar todas as conversas? Não dá para desfazer.')) return;
+      await acoes.limparConversas?.();
+      aviso('Conversas apagadas');
+    };
+  },
+};
+
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, sobre: paginaSobre };
+export { memoriaNecessaria };

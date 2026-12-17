@@ -1,9 +1,19 @@
 package com.d4v1k1ngg.augpt
 
+import android.app.ActivityManager
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.provider.OpenableColumns
 import android.provider.Settings
+import androidx.activity.result.ActivityResult
+import com.getcapacitor.annotation.ActivityCallback
+import java.io.File
 import com.getcapacitor.JSObject
 import com.getcapacitor.PermissionState
 import com.getcapacitor.Plugin
@@ -110,6 +120,169 @@ class AuGPTNativo : Plugin() {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(i)
         call.resolve()
+    }
+
+    /* ------------------------------ aparelho ------------------------------ */
+
+    /** RAM, processador, recursos da CPU e a variante do APK — para recomendar modelos que cabem e rodam bem. */
+    @PluginMethod
+    fun aparelhoInfo(call: PluginCall) {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        val cpuinfo = try { File("/proc/cpuinfo").readText() } catch (_: Throwable) { "" }
+        val recursos = Regex("(?m)^Features\\s*:\\s*(.*)$").find(cpuinfo)?.groupValues?.get(1)?.split(" ")?.toSet() ?: emptySet()
+        val soc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}".trim() else Build.HARDWARE
+        val versao = try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (_: Throwable) { "?" }
+        call.resolve(
+            JSObject()
+                .put("ramTotal", mi.totalMem)
+                .put("ramLivre", mi.availMem)
+                .put("fabricante", Build.MANUFACTURER)
+                .put("modelo", Build.MODEL)
+                .put("soc", soc)
+                .put("android", Build.VERSION.RELEASE)
+                .put("api", Build.VERSION.SDK_INT)
+                .put("nucleos", Runtime.getRuntime().availableProcessors())
+                .put("i8mm", recursos.contains("i8mm"))
+                .put("dotprod", recursos.contains("asimddp"))
+                .put("variante", BuildConfig.VARIANTE_LLAMA)
+                .put("versao", versao),
+        )
+    }
+
+    private fun pastaModelos(): File = File(context.getExternalFilesDir(null), "modelos").apply { mkdirs() }
+
+    @PluginMethod
+    fun espacoLivre(call: PluginCall) {
+        val st = StatFs(pastaModelos().path)
+        call.resolve(JSObject().put("livre", st.availableBytes).put("total", st.totalBytes))
+    }
+
+    /* ------------------------------ downloads (DownloadManager do Android) ------------------------------ */
+    // Barra de progresso sempre (o próprio Android segue os redirecionamentos do Hugging Face), notificação,
+    // continua com o app fechado e retoma se a conexão cair.
+
+    private val dm get() = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+
+    @PluginMethod
+    fun baixarIniciar(call: PluginCall) {
+        val url = call.getString("url") ?: return call.reject("url vazia")
+        val arquivo = call.getString("arquivo") ?: return call.reject("arquivo vazio")
+        val titulo = call.getString("titulo") ?: arquivo
+        val parcial = File(pastaModelos(), "$arquivo.parcial")
+        parcial.delete()
+        val pedido = DownloadManager.Request(Uri.parse(url))
+            .setTitle("AuGPT · $titulo")
+            .setDescription("Baixando modelo")
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+            .setDestinationInExternalFilesDir(context, null, "modelos/$arquivo.parcial")
+            .setAllowedOverMetered(call.getBoolean("dadosMoveis", true) ?: true)
+            .setAllowedOverRoaming(false)
+        try {
+            val id = dm.enqueue(pedido)
+            call.resolve(JSObject().put("id", id))
+        } catch (e: Exception) {
+            call.reject("Não foi possível iniciar o download: ${e.message}")
+        }
+    }
+
+    @PluginMethod
+    fun baixarEstado(call: PluginCall) {
+        val id = call.getLong("id") ?: return call.reject("id vazio")
+        dm.query(DownloadManager.Query().setFilterById(id)).use { c ->
+            if (c == null || !c.moveToFirst()) return call.resolve(JSObject().put("estado", "sumiu"))
+            val status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            val motivo = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+            val estado = when (status) {
+                DownloadManager.STATUS_PENDING -> "esperando"
+                DownloadManager.STATUS_RUNNING -> "baixando"
+                DownloadManager.STATUS_PAUSED -> "pausado"
+                DownloadManager.STATUS_SUCCESSFUL -> "ok"
+                else -> "falhou"
+            }
+            val porque = when {
+                status == DownloadManager.STATUS_PAUSED && motivo == DownloadManager.PAUSED_WAITING_FOR_NETWORK -> "esperando conexão"
+                status == DownloadManager.STATUS_PAUSED && motivo == DownloadManager.PAUSED_QUEUED_FOR_WIFI -> "esperando Wi-Fi"
+                status == DownloadManager.STATUS_PAUSED && motivo == DownloadManager.PAUSED_WAITING_TO_RETRY -> "conexão caiu, vai tentar de novo"
+                status == DownloadManager.STATUS_FAILED && motivo == DownloadManager.ERROR_INSUFFICIENT_SPACE -> "sem espaço no celular"
+                status == DownloadManager.STATUS_FAILED && motivo == DownloadManager.ERROR_HTTP_DATA_ERROR -> "erro de conexão"
+                status == DownloadManager.STATUS_FAILED && motivo >= 400 -> "o servidor respondeu HTTP $motivo"
+                status == DownloadManager.STATUS_FAILED -> "erro $motivo"
+                else -> ""
+            }
+            call.resolve(
+                JSObject()
+                    .put("estado", estado)
+                    .put("motivo", porque)
+                    .put("bytes", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)))
+                    .put("total", c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun baixarCancelar(call: PluginCall) {
+        val id = call.getLong("id") ?: return call.reject("id vazio")
+        dm.remove(id)
+        call.resolve()
+    }
+
+    /* ------------------------------ importar modelo do celular ------------------------------ */
+
+    @PluginMethod
+    fun importarModelo(call: PluginCall) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+        }
+        startActivityForResult(call, intent, "retornoImportar")
+    }
+
+    @ActivityCallback
+    private fun retornoImportar(call: PluginCall, resultado: ActivityResult) {
+        val uri = resultado.data?.data ?: return call.reject("Nenhum arquivo escolhido.")
+        val cr = context.contentResolver
+        var nome = "modelo"
+        var tamanho = -1L
+        cr.query(uri, null, null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { nome = c.getString(it) }
+                c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 }?.let { tamanho = c.getLong(it) }
+            }
+        }
+        if (!nome.endsWith(".gguf", true) && !nome.endsWith(".litertlm", true)) {
+            return call.reject("Escolha um arquivo .gguf ou .litertlm (o escolhido foi \"$nome\").")
+        }
+        escopo.launch {
+            val destino = File(pastaModelos(), nome)
+            val parcial = File(pastaModelos(), "$nome.parcial")
+            try {
+                cr.openInputStream(uri).use { entrada ->
+                    parcial.outputStream().use { saida ->
+                        val buf = ByteArray(1 shl 20)
+                        var copiados = 0L
+                        var ultimo = 0L
+                        while (true) {
+                            val n = entrada!!.read(buf)
+                            if (n < 0) break
+                            saida.write(buf, 0, n)
+                            copiados += n
+                            if (copiados - ultimo > 32L * 1024 * 1024) {
+                                ultimo = copiados
+                                notifyListeners("importarProgresso", JSObject().put("bytes", copiados).put("total", tamanho))
+                            }
+                        }
+                    }
+                }
+                destino.delete()
+                parcial.renameTo(destino)
+                call.resolve(JSObject().put("arquivo", nome).put("bytes", destino.length()))
+            } catch (t: Throwable) {
+                parcial.delete()
+                call.reject("Não foi possível copiar o arquivo: ${t.message}")
+            }
+        }
     }
 
     /* ------------------------------ LiteRT-LM (Gemma 4) ------------------------------ */

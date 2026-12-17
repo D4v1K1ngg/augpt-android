@@ -10,11 +10,16 @@
 <body>
   <div id="app">
     <header class="topo">
-      <div class="orbe" id="orbe" aria-hidden="true"><i></i></div>
-      <div class="marca">
-        <strong>AuGPT</strong>
-        <button class="chip-modelo" id="chipModelo" type="button"><span class="ponto"></span><span id="nomeModelo">sem modelo</span></button>
-      </div>
+      <button class="icone" id="btnGaveta" type="button" aria-label="Conversas">
+        <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h12M4 17h16"/></svg>
+      </button>
+      <button class="seletor-modelo" id="chipModelo" type="button" aria-label="Trocar de modelo">
+        <span class="orbe" id="orbe" aria-hidden="true"><i></i></span>
+        <span class="marca">
+          <strong>AuGPT</strong>
+          <span class="linha-modelo"><span class="ponto"></span><span id="nomeModelo">sem modelo</span><svg class="seta" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
+        </span>
+      </button>
       <button class="icone" id="btnNova" type="button" aria-label="Nova conversa">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
       </button>
@@ -24,6 +29,7 @@
     </header>
 
     <main id="conversa" class="conversa"></main>
+    <button id="btnFim" class="ir-fim" type="button" aria-label="Ir para o fim" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
 
     <footer class="compositor">
       <div class="linha-modo">
@@ -43,11 +49,29 @@
     </footer>
   </div>
 
+  <!-- gaveta das conversas -->
+  <div id="gaveta" class="gaveta" hidden>
+    <div class="gaveta-fundo" data-fechar-gaveta></div>
+    <nav class="gaveta-corpo" aria-label="Conversas">
+      <div class="gaveta-topo">
+        <strong>Conversas</strong>
+        <button class="botao pequeno" id="gavetaNova" type="button">+ Nova</button>
+      </div>
+      <input id="gavetaBusca" class="busca" type="search" placeholder="Buscar nas conversas">
+      <div id="gavetaLista" class="gaveta-lista"></div>
+    </nav>
+  </div>
+
+  <!-- folha com páginas (ajustes, seletor de modelo…) -->
   <div id="folha" class="folha" hidden>
     <div class="folha-fundo" data-fechar></div>
-    <section class="folha-corpo" role="dialog" aria-label="Ajustes">
+    <section class="folha-corpo" id="folhaCorpo" role="dialog">
       <div class="folha-alca" data-fechar></div>
-      <div id="ajustes"></div>
+      <div class="folha-topo">
+        <button class="voltar" id="folhaVoltar" type="button"></button>
+        <h2 id="folhaTitulo"></h2>
+      </div>
+      <div id="folhaConteudo"></div>
     </section>
   </div>
 

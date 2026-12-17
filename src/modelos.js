@@ -12,7 +12,7 @@ export const MODELOS = [
   {
     id: 'gemma4-e4b',
     nome: 'Gemma 4 E4B',
-    desc: 'Recomendado. Roda na GPU (LiteRT-LM): lê as fontes da pesquisa bem mais rápido.',
+    desc: 'O mais capaz na GPU (LiteRT-LM): lê as fontes da pesquisa bem mais rápido.',
     arquivo: 'gemma-4-E4B-it.litertlm',
     url: `${HF}/litert-community/gemma-4-E4B-it-litert-lm/resolve/main/gemma-4-E4B-it.litertlm`,
     gb: 3.66,

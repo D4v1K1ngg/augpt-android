@@ -13,8 +13,10 @@ android {
     defaultConfig {
         applicationId "com.d4v1k1ngg.augpt"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // versão: o CI passa o número da execução e a tag; fora do CI fica 0.3.0-dev
+        versionCode((System.getenv('AUGPT_VERSAO_CODIGO') ?: '1') as int)
+        versionName(System.getenv('AUGPT_VERSAO') ?: '0.3.0-dev')
+        buildConfigField "String", "VARIANTE_LLAMA", "\"${System.getenv('AUGPT_LLAMA_GENERICO') == '1' ? 'generico' : 'otimizado'}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -32,8 +34,24 @@ android {
     defaultConfig {
         ndk { abiFilters 'arm64-v8a' }
     }
+    buildFeatures { buildConfig = true }
+    // o lint de release barraria a compilação por avisos dos plugins de terceiros
+    lint { checkReleaseBuilds = false; abortOnError = false }
+    // assinatura de release: o CI monta a chave a partir dos secrets do GitHub (ANDROID_KEYSTORE_*)
+    signingConfigs {
+        release {
+            def ks = System.getenv('AUGPT_KEYSTORE')
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv('AUGPT_KEYSTORE_SENHA')
+                keyAlias System.getenv('AUGPT_KEY_ALIAS') ?: 'augpt'
+                keyPassword System.getenv('AUGPT_KEYSTORE_SENHA')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (System.getenv('AUGPT_KEYSTORE')) signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
