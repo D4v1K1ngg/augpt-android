@@ -97,11 +97,21 @@ jobs:
           path: saida/*.apk
           retention-days: 30
 
-      # tag vX.Y.Z → cria/atualiza o Release com os dois APKs
+      # cada push na main atualiza o Release "ultima" (link fixo para baixar pelo celular);
+      # uma tag vX.Y.Z cria o Release daquela versão
       - name: Publicar no Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "AuGPT Android $GITHUB_REF_NAME" --notes "Baixe o **otimizado** para celulares recentes (com i8mm, ex.: S26 Ultra) ou o **genérico** para os demais."
-          gh release upload "$GITHUB_REF_NAME" saida/*.apk --clobber
+          if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; TITULO="AuGPT Android $GITHUB_REF_NAME"; EXTRA=""; else TAG=ultima; TITULO="AuGPT Android — última versão"; EXTRA="--prerelease"; fi
+          NOTAS="Versão $AUGPT_VERSAO. Baixe o **otimizado** para celulares recentes (com i8mm, ex.: S26 Ultra) ou o **genérico** para os demais."
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TITULO" --notes "$NOTAS" $EXTRA || true
+          fi
+          if [ "$TAG" = ultima ]; then
+            gh release edit ultima --notes "$NOTAS" || true
+            # tira o APK anterior desta variante (o nome muda a cada versão)
+            for a in $(gh release view ultima --json assets -q '.assets[].name' | grep -- "-${{ matrix.variante }}.apk" || true); do gh release delete-asset ultima "$a" -y || true; done
+          fi
+          gh release upload "$TAG" saida/*.apk --clobber
