@@ -2,7 +2,7 @@
  * Anexos do chat: imagens (para o Gemma 4 ver) e arquivos (PDF, Word, texto) que viram fontes da resposta.
  *
  * Tudo fica em Directory.Data/anexos/<id>.*:
- *  - imagem: reduzida para no máximo 1024 px (JPEG), que é o que o modelo usa; e uma miniatura para a tela;
+ *  - imagem: reduzida para no máximo 1536 px (JPEG), que é o que o modelo usa; e uma miniatura para a tela;
  *  - arquivo: o texto extraído (.txt), para perguntar de novo sobre ele mais tarde na mesma conversa.
  */
 import { Capacitor } from '@capacitor/core';
@@ -58,7 +58,8 @@ async function prepararImagem(f) {
   } catch {
     throw new Error(`Não consegui abrir a imagem ${f.name}.`);
   }
-  const grande = await reduzir(bitmap, 1024, 0.88);
+  // 1536 px: com o orçamento máximo de detalhe (1120 tokens) o Gemma 4 aproveita a resolução extra
+  const grande = await reduzir(bitmap, 1536, 0.9);
   const miniatura = await reduzir(bitmap, 240, 0.75);
   bitmap.close?.();
   const id = novoId();

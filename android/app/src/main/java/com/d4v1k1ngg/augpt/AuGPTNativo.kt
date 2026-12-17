@@ -46,6 +46,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import java.security.MessageDigest
 
 /**
@@ -369,6 +370,79 @@ class AuGPTNativo : Plugin() {
         call.resolve()
     }
 
+    /* ------------------------------ MobileCLIP (identificar imagens) ------------------------------ */
+
+    private var clip: Clip? = null
+    private fun pastaClip() = File(context.getExternalFilesDir(null), "visao/mobileclip")
+
+    @PluginMethod
+    fun clipCarregar(call: PluginCall) {
+        escopo.launch {
+            try {
+                val c = clip ?: Clip(pastaClip()).also { clip = it }
+                c.carregar(call.getInt("threads", 4) ?: 4)
+                call.resolve()
+            } catch (t: Throwable) {
+                clip = null
+                call.reject("Não foi possível carregar o MobileCLIP: ${t.message}")
+            }
+        }
+    }
+
+    /**
+     * { foto: caminho, textos: [[ids]], urls: [[url…] por hipótese] } →
+     * { texto: [cosseno por texto], imagens: [[cosseno por url, -2 se não baixou]] }
+     */
+    @PluginMethod
+    fun clipPontuar(call: PluginCall) {
+        val foto = call.getString("foto")?.removePrefix("file://") ?: return call.reject("sem foto")
+        val textos = call.getArray("textos")
+        val urls = call.getArray("urls")
+        escopo.launch {
+            try {
+                val c = clip ?: Clip(pastaClip()).also { clip = it }
+                c.carregar(4)
+                val bmp = Clip.abrirFoto(foto) ?: error("não consegui abrir a foto")
+                val vFoto = c.vetorImagem(bmp)
+                bmp.recycle()
+                val rTexto = com.getcapacitor.JSArray()
+                if (textos != null) for (i in 0 until textos.length()) {
+                    val a = textos.getJSONArray(i)
+                    val ids = LongArray(a.length()) { a.getLong(it) }
+                    rTexto.put(Clip.cos(vFoto, c.vetorTexto(ids)).toDouble())
+                }
+                val rImg = com.getcapacitor.JSArray()
+                if (urls != null) {
+                    // baixa as miniaturas em paralelo; o modelo roda uma de cada vez
+                    val listas = (0 until urls.length()).map { i -> val a = urls.getJSONArray(i); List(a.length()) { a.getString(it) } }
+                    val baixadas = kotlinx.coroutines.coroutineScope {
+                        listas.map { l -> l.map { u -> async(Dispatchers.IO) { Clip.baixarImagem(u) } } }.map { l -> l.map { it.await() } }
+                    }
+                    for (l in baixadas) {
+                        val arr = com.getcapacitor.JSArray()
+                        for (b in l) {
+                            if (b == null) { arr.put(-2.0); continue }
+                            val v = try { c.vetorImagem(b) } catch (_: Throwable) { null }
+                            b.recycle()
+                            arr.put(if (v == null) -2.0 else Clip.cos(vFoto, v).toDouble())
+                        }
+                        rImg.put(arr)
+                    }
+                }
+                call.resolve(JSObject().put("texto", rTexto).put("imagens", rImg))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    @PluginMethod
+    fun clipLiberar(call: PluginCall) {
+        clip?.liberar()
+        clip = null
+        call.resolve()
+    }
+
     /* ------------------------------ voz Supertonic ------------------------------ */
 
     private var voz: Supertonic? = null
@@ -515,7 +589,9 @@ class AuGPTNativo : Plugin() {
         val tokens = call.getInt("contexto", 8192) ?: 8192
         val mtp = call.getString("mtp") ?: "auto"
         val querVisao = call.getBoolean("visao", false) ?: false
-        val chave = "$caminho|$querGpu|$tokens|$mtp|$querVisao"
+        // Gemma 4: quantos tokens cada imagem pode usar (70, 140, 280, 560 ou 1120); mais = enxerga mais detalhe
+        val detalhe = call.getInt("detalheImagem", 0)?.takeIf { it in listOf(70, 140, 280, 560, 1120) }
+        val chave = "$caminho|$querGpu|$tokens|$mtp|$querVisao|$detalhe"
         escopo.launch {
             if (motor != null && chave == chaveCarregada) {
                 call.resolve(JSObject().put("backend", backendAtual).put("mtp", mtpAtual).put("visao", visaoAtual))
@@ -525,18 +601,21 @@ class AuGPTNativo : Plugin() {
             // mede leitura/geração de verdade em cada resposta (getBenchmarkInfo)
             try { ExperimentalFlags.enableBenchmark = true } catch (_: Throwable) {}
             // (backend, mtp, visão): sem conseguir com tudo, tenta tirando o MTP e depois a visão
-            val tentativas = mutableListOf<Triple<String, String, Boolean>>()
+            data class Tentativa(val b: String, val m: String, val v: Boolean, val d: Int?)
+            val tentativas = mutableListOf<Tentativa>()
             for (b in if (querGpu) listOf("gpu", "cpu") else listOf("cpu")) {
-                tentativas.add(Triple(b, mtp, querVisao))
-                if (mtp != "desligado") tentativas.add(Triple(b, "desligado", querVisao))
-                if (querVisao) tentativas.add(Triple(b, "desligado", false))
+                tentativas.add(Tentativa(b, mtp, querVisao, detalhe))
+                if (mtp != "desligado") tentativas.add(Tentativa(b, "desligado", querVisao, detalhe))
+                if (querVisao && detalhe != null) tentativas.add(Tentativa(b, "desligado", true, null))
+                if (querVisao) tentativas.add(Tentativa(b, "desligado", false, null))
             }
             var erro: Throwable? = null
             var erroMtp: String? = null
             var erroVisao: String? = null
-            for ((b, m, v) in tentativas) {
+            for ((b, m, v, d) in tentativas) {
                 var e: Engine? = null
                 try {
+                    try { ExperimentalFlags.visualTokenBudget = if (v) d else null } catch (_: Throwable) {}
                     e = Engine(
                         EngineConfig(
                             modelPath = caminho,
@@ -555,7 +634,7 @@ class AuGPTNativo : Plugin() {
                     mtpAtual = m
                     visaoAtual = v
                     call.resolve(
-                        JSObject().put("backend", b).put("mtp", m).put("visao", v)
+                        JSObject().put("backend", b).put("mtp", m).put("visao", v).put("detalheImagem", d ?: 0)
                             .put("erroGpu", if (b == "cpu") erro?.message else null).put("erroMtp", erroMtp).put("erroVisao", erroVisao),
                     )
                     return@launch
@@ -697,6 +776,7 @@ class AuGPTNativo : Plugin() {
         pararFala()
         voz?.liberar()
         embed?.liberar()
+        clip?.liberar()
         liberarMotor()
         super.handleOnDestroy()
     }

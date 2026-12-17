@@ -59,10 +59,10 @@ export async function descarregar() {
 }
 
 /** Carrega o modelo (ou reaproveita se já estiver com as mesmas opções). */
-export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true } = {}, aoProgresso) {
+export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true, detalheImagem = 1120 } = {}, aoProgresso) {
   const litert = m.motor === 'litert';
   const comVisao = litert && !!m.visao && visao;
-  const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}|${comVisao}`;
+  const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}|${comVisao}|${comVisao ? detalheImagem : ''}`;
   if (carregado?.chave === chave) return;
   await descarregar();
   if (!nativo) {
@@ -72,7 +72,7 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mt
   }
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
-    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao });
+    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao, detalheImagem });
     carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, pensar: 'nativo' };
     if (comVisao && !r.visao) console.warn('[motor] a parte de visão não iniciou:', r.erroVisao);
     if (r.erroMtp) console.warn('[motor] MTP não iniciou, seguindo sem ele:', r.erroMtp);
@@ -250,6 +250,10 @@ async function demo(mensagens, aoToken, opcoes = {}) {
   if (/planejador/i.test(sistema)) {
     texto = JSON.stringify({ pesquisar: true, consultas: [ultima.slice(0, 60), `${ultima.slice(0, 40)} reddit`] });
     return { texto, tokens: 20, porSegundo: 30 };
+  }
+  if (/identifica o que aparece em fotos/i.test(sistema)) {
+    texto = JSON.stringify({ descricao: 'Pedaços ovais com casca marrom-escura e miolo claro, num pote rosa.', hipoteses: [{ nome: 'castanha-do-pará', ingles: 'brazil nut', porque: 'casca escura e miolo branco' }, { nome: 'batata assada', ingles: 'roasted potato', porque: 'tom dourado' }, { nome: 'amêndoa', ingles: 'almond', porque: 'formato oval' }] });
+    return { texto, tokens: 40, porSegundo: 30 };
   }
   const fontes = (sistema.match(/^\[\d+\]/gm) || []).length;
   texto = fontes

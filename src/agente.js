@@ -10,7 +10,8 @@
  *  - antes de escrever, o modelo confere se as fontes respondem; se não, uma 2ª rodada mirada no que falta.
  */
 import { conversar } from './motor.js';
-import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos } from './pesquisa.js';
+import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
+import * as visao from './visao.js';
 import * as embeddings from './embeddings.js';
 
 const agora = () => new Date();
@@ -286,7 +287,7 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {} } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '' } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
   const comResumo = (sis) => {
     let t = sis;
@@ -315,6 +316,15 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     return h;
   };
   const tipo = tipoDoPedido(pergunta);
+
+  // "o que é isso?" com uma foto: identifica em etapas (observar → hipóteses → conferir → responder)
+  if (imagens.length === 1 && !documentos.length && ehIdentificacao(pergunta)) {
+    const r = await identificar(pergunta, imagens, foto || imagens[0], { modo, ui, comResumo, final, hist }).catch((e) => {
+      console.warn('[identificar] caiu para a resposta direta', e);
+      return null;
+    });
+    if (r) return { ...r, uso };
+  }
 
   // anexos: imagem → o modelo olha direto; arquivos → viram as fontes (sem web)
   if (imagens.length || documentos.length) {
@@ -395,8 +405,106 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
 /* ------------------------------ anexos ------------------------------ */
 
 const VISAO = `Você é o AuGPT, assistente rodando no celular do usuário. Hoje é ${hoje()}.
-Responda em português do Brasil, direto, sem se apresentar. O usuário mandou imagem(ns): olhe com atenção e responda sobre o que está nelas.
-Se tiver texto na imagem, leia com cuidado. Se não der para ver algo com certeza, diga.`;
+Responda em português do Brasil, direto, sem se apresentar. O usuário mandou imagem(ns).
+Antes de concluir, olhe com atenção: cores, formas, texturas, tamanho em relação ao que está em volta, e qualquer texto (leia com cuidado).
+Se não der para ver algo com certeza, diga. Não invente detalhes que não estão na imagem.`;
+
+/* ------------------------------ identificar o que está na foto ------------------------------ */
+
+const sem2 = (t) => sem(t);
+/** Pedido de identificação ("o que é isso?", "que planta é essa", foto sem texto…). */
+export function ehIdentificacao(pergunta) {
+  const t = sem2(pergunta).trim();
+  if (!t) return true;
+  return /\b(o que (e|eh|seria|sao|sera) (isso|isto|esse|essa|este|esta|aqui|aquilo)|o que (e|eh) (isso|isto)|que (coisa|planta|bicho|animal|fruta|comida|alimento|inseto|objeto|peca|flor|arvore|raca|marca|modelo|tipo|especie|passaro|ave|cobra|aranha|cogumelo|semente|castanha|pedra|mineral|carro|moto|peixe) (e|eh|seria) (essa|esse|isso|esta|este)|identifi\w*|reconhe\w*|sabe o que (e|eh)|qual (e|eh) (esse|essa|isso|o nome)|como (se )?chama (isso|esse|essa)|nome d(isso|esse|essa|e (isso|esse|essa))|o que (tem|aparece) na (foto|imagem)|que (e|eh) isso)\b/.test(t) || /^(o que e|que e|oq e|oque e)\b/.test(t) || /\bo que (e|eh)\s*\?*\s*$/.test(t);
+}
+
+const OBSERVADOR = `Você identifica o que aparece em fotos. Olhe com MUITA atenção antes de concluir.
+Responda SOMENTE com JSON, neste formato:
+{"descricao": "o que você vê: cores, formas, texturas, tamanho aproximado, onde está, detalhes marcantes (2 a 4 frases, em português)",
+ "hipoteses": [
+   {"nome": "nome em português", "ingles": "the common English name", "porque": "quais detalhes da foto combinam"},
+   ...]}
+Dê de 3 a 4 hipóteses DIFERENTES entre si, da mais provável para a menos. Considere coisas parecidas que costumam ser confundidas
+(ex.: alimentos com cor ou formato parecidos, espécies parecidas, peças ou modelos parecidos). Nomes específicos, não genéricos ("jiboia", não "cobra"; "pão de queijo", não "comida").`;
+
+const IDENTIFICADOR = (obs, linhas, confianca) => `Você é o AuGPT, rodando no celular do usuário. Hoje é ${hoje()}.
+Responda em português do Brasil, direto, sem se apresentar e sem falar de "hipóteses", "notas" ou "modelo de comparação".
+O usuário quer saber o que aparece na foto.
+
+O que se vê na foto: ${obs}
+
+Candidatos, já conferidos${linhas.some((l) => l.includes('%')) ? ' (a porcentagem é a semelhança medida com a foto e com fotos de referência da internet; é a evidência mais confiável)' : ''}:
+${linhas.join('\n')}
+
+Escreva:
+1. Na primeira linha, o que é, em negrito, e a confiança (${confianca}).
+2. Em 2 a 4 frases, os detalhes visíveis que confirmam isso.
+3. Se a confiança não for alta, uma linha "Também pode ser: …" com as alternativas.
+Se a pergunta do usuário pedir mais (para que serve, se pode comer, como cuidar…), responda isso também.`;
+
+async function identificar(pergunta, imagens, foto, { modo, ui, comResumo, final, hist }) {
+  ui.etapa('observar');
+  const o = await conversar(
+    [{ role: 'system', content: OBSERVADOR }, { role: 'user', content: pergunta || 'O que é isso?' }],
+    { maxTokens: 500, temperatura: 0.2, imagens },
+  );
+  const j = lerJson(o.texto);
+  const hipoteses = (j?.hipoteses || [])
+    .filter((h) => h && h.nome)
+    .slice(0, 4)
+    .map((h) => ({ nome: String(h.nome).trim(), ingles: String(h.ingles || h.nome).trim(), porque: String(h.porque || '').trim() }));
+  if (!hipoteses.length) throw new Error('observação sem hipóteses');
+  const descricao = String(j.descricao || '').trim();
+  ui.etapa('hipoteses', { nomes: hipoteses.map((h) => h.nome) });
+
+  // conferência com o MobileCLIP: foto × nome de cada hipótese, e foto × imagens da web de cada hipótese
+  let notas = null;
+  let referencias = [];
+  if (await visao.disponivel()) {
+    let urls = hipoteses.map(() => []);
+    if (modo !== 'nunca') {
+      ui.etapa('referencias');
+      const achadas = await Promise.all(hipoteses.map((h) => buscarImagens(h.ingles, 4).catch(() => [])));
+      urls = achadas.map((l) => l.map((x) => x.miniatura));
+      referencias = achadas;
+    }
+    ui.etapa('comparar');
+    try {
+      const r = await visao.comparar(foto, hipoteses.map((h) => `a photo of ${h.ingles}.`), urls);
+      const pTexto = visao.probabilidades(r.texto);
+      const medias = (r.imagens || []).map((l) => {
+        const v = [...l].filter((x) => x > -1.5).sort((a, b) => b - a).slice(0, 2);
+        return v.length ? v.reduce((a, b) => a + b, 0) / v.length : -2;
+      });
+      const temImgs = medias.some((x) => x > -1.5);
+      const pImg = temImgs ? visao.probabilidades(medias, 40) : null;
+      notas = pTexto.map((p, i) => (pImg ? 0.5 * p + 0.5 * pImg[i] : p));
+    } catch (e) {
+      console.warn('[identificar] MobileCLIP falhou', e);
+    }
+  }
+
+  const ordem = hipoteses.map((h, i) => ({ ...h, nota: notas ? notas[i] : null, refs: referencias[i] || [] }));
+  if (notas) ordem.sort((a, b) => b.nota - a.nota);
+  const melhor = ordem[0];
+  const confianca = melhor.nota == null ? 'diga se tem certeza ou não, pelo que se vê' : melhor.nota >= 0.6 ? 'alta' : melhor.nota >= 0.35 ? 'média' : 'baixa';
+  const linhas = ordem.map((h, i) => `${i + 1}. ${h.nome}${h.nota != null ? ` — ${Math.round(h.nota * 100)}%` : ''}${h.porque ? ` (combina: ${h.porque})` : ''}`);
+
+  ui.etapa('escrever', { imagens: 1 });
+  const sis = comResumo(IDENTIFICADOR(descricao, linhas, confianca));
+  const r = await conversar(
+    [{ role: 'system', content: sis }, ...hist(sis, 900, 2, 600), { role: 'user', content: pergunta || 'O que é isso?' }],
+    final({ maxTokens: 900, temperatura: 0.3, aoToken: ui.texto, imagens }),
+  );
+  return {
+    ...r,
+    texto: semPreambulo(r.texto),
+    fontes: [],
+    tipo: 'identificar',
+    identificacao: ordem.map((h) => ({ nome: h.nome, nota: h.nota, miniaturas: h.refs.slice(0, 3).map((x) => x.miniatura), paginas: h.refs.slice(0, 3).map((x) => x.pagina) })),
+  };
+}
 
 const DOCUMENTOS = (bloco, imagens) => `Você é o AuGPT, assistente rodando no celular do usuário. Hoje é ${hoje()}.
 Responda em português do Brasil usando os ARQUIVOS abaixo (enviados pelo usuário)${imagens ? ' e a(s) imagem(ns) que ele mandou' : ''}.

@@ -14,6 +14,7 @@ import { falar } from '../voz.js';
 import * as sx from '../searxng.js';
 import * as supertonic from '../supertonic.js';
 import * as embeddings from '../embeddings.js';
+import * as visaoClip from '../visao.js';
 import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
@@ -34,7 +35,7 @@ function ligarSegmentados(el, aoMudar) {
       const b = e.target.closest('button');
       if (!b) return;
       const c = seg.dataset.campo;
-      cfg[c] = ['threads', 'contexto'].includes(c) ? Number(b.dataset.v) : b.dataset.v;
+      cfg[c] = ['threads', 'contexto', 'detalheImagem'].includes(c) ? Number(b.dataset.v) : b.dataset.v;
       salvarCfg();
       seg.querySelectorAll('button').forEach((x) => x.classList.toggle('sel', x === b));
       aoMudar?.(c);
@@ -52,6 +53,7 @@ const SECOES = [
   ['modelos', 'Modelos', 'Baixar, importar e escolher', ICONES.modelos],
   ['geracao', 'Geração', 'Temperatura, top-k, instruções… por modelo', ICONES.ajustes || ICONES.engrenagem],
   ['pesquisa', 'Pesquisa', 'Profundidade e SearXNG', ICONES.lupa],
+  ['imagens', 'Imagens', 'Detalhe e identificação de fotos', ICONES.imagem],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
   ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
   ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
@@ -400,7 +402,6 @@ const paginaAvancado = {
     el.innerHTML = `
       <h3>Gemma 4 (LiteRT-LM)</h3>
       ${campo('Usar a GPU', 'Se a GPU não iniciar, o app usa o processador', chave('chGpu', cfg.gpu))}
-      ${campo('Ver imagens', 'Carrega a parte de visão do Gemma 4 (usa um pouco mais de memória e demora uns segundos a mais para abrir)', chave('chVisao', cfg.visao !== false))}
       ${campo('Aceleração MTP', 'Um modelo auxiliar adivinha os próximos tokens e o Gemma só confere. Mesma qualidade, geração mais rápida. Automático liga só quando compensa', segmentado('mtp', [['auto', 'Automático'], ['ligado', 'Ligado'], ['desligado', 'Desligado']], cfg.mtp))}
       <h3>llama.cpp (Qwen3, LFM2, .gguf)</h3>
       ${campo('Núcleos usados', `Este celular tem ${a.nucleos}. Menos núcleos = esquenta menos`, segmentado('threads', [[4, '4'], [6, '6'], [8, '8']], cfg.threads))}
@@ -409,7 +410,7 @@ const paginaAvancado = {
       <p class="sx-nota">As mudanças valem a partir do próximo carregamento do modelo.</p>`;
     ligarSegmentados(el, () => motor.descarregar().then(() => avisar('modelo')));
     $('chGpu').onchange = (e) => { cfg.gpu = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
-    $('chVisao').onchange = (e) => { cfg.visao = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
+
   },
 };
 
@@ -502,6 +503,61 @@ const paginaSegundo = {
         await Nativo.abrirConfiguracoesDoApp().catch(() => {});
       }
       redesenharFolha();
+    });
+  },
+};
+
+
+/* ------------------------------ imagens ------------------------------ */
+
+let desligarVisao = null;
+const paginaImagens = {
+  titulo: 'Imagens',
+  aoSair() { desligarVisao?.(); desligarVisao = null; },
+  async desenhar(el) {
+    const tem = await visaoClip.instalado();
+    const inst = visaoClip.progressoInstalacao();
+    const bloco = inst
+      ? `<div class="dl"><div class="barra"><i id="clipBarra" style="width:${inst.total ? (inst.bytes / inst.total) * 100 : 0}%"></i></div><span class="progresso-txt" id="clipTxt">${esc(inst.texto)}</span></div>`
+      : tem
+        ? `${campo('Usar ao identificar', '', chave('chClip', cfg.identificar !== false))}<div class="botoes"><span class="selo">instalada</span><button class="botao pequeno perigo" id="clipApagar" type="button">Apagar</button></div>`
+        : `<button class="botao pequeno" id="clipInstalar" type="button">${ICONES.baixar} Baixar · ${visaoClip.TAMANHO_MB} MB</button>`;
+    el.innerHTML = `
+      ${campo('Ver imagens', 'Carrega a parte de visão do Gemma 4 (um pouco mais de memória e alguns segundos a mais para abrir)', chave('chVisao', cfg.visao !== false))}
+      ${campo('Detalhe das imagens', 'Quanto o Gemma 4 enxerga de cada foto. Máximo vê texturas e letras pequenas; Normal é mais rápido', segmentado('detalheImagem', [[280, 'Normal'], [560, 'Alto'], [1120, 'Máximo']], cfg.detalheImagem || 1120))}
+      <div class="cartao-modelo ${tem && cfg.identificar !== false ? 'em-uso' : ''}">
+        <div class="cab"><strong>Identificação melhorada (MobileCLIP)</strong></div>
+        <p>Quando você pergunta "o que é isso?", o Gemma lista as possibilidades e este modelo confere cada uma comparando a sua foto com o nome e com fotos de referência da internet. Sem ele, o Gemma ainda observa a foto em etapas antes de responder.</p>
+        ${bloco}
+      </div>
+      <p class="sx-nota">As fotos de referência vêm do Bing Imagens (ou do SearXNG, se ligado) e só são buscadas quando a pesquisa não está em "Só conversa".</p>`;
+    ligarSegmentados(el, () => motor.descarregar().then(() => avisar('modelo')));
+    $('chVisao').onchange = (e) => { cfg.visao = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
+    $('chClip')?.addEventListener('change', async (e) => {
+      cfg.identificar = e.target.checked;
+      salvarCfg();
+      if (!cfg.identificar) await visaoClip.liberar();
+      redesenharFolha();
+    });
+    $('clipInstalar')?.addEventListener('click', async () => {
+      try {
+        const p = visaoClip.instalar();
+        redesenharFolha();
+        await p;
+        aviso('Identificação melhorada pronta');
+      } catch (er) { aviso(er.message, 5000); }
+      redesenharFolha();
+    });
+    $('clipApagar')?.addEventListener('click', async () => {
+      if (!confirm('Apagar o MobileCLIP do celular?')) return;
+      await visaoClip.apagar();
+      redesenharFolha();
+    });
+    desligarVisao?.();
+    desligarVisao = ouvirEvento('visao', () => {
+      const p = visaoClip.progressoInstalacao();
+      if (p && $('clipBarra')) { $('clipBarra').style.width = `${p.total ? (p.bytes / p.total) * 100 : 0}%`; $('clipTxt').textContent = p.texto; }
+      else if (!p && paginaAtual() === paginaImagens) redesenharFolha();
     });
   },
 };
@@ -613,5 +669,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, segundo: paginaSegundo, sobre: paginaSobre };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, segundo: paginaSegundo, sobre: paginaSobre };
 export { memoriaNecessaria };

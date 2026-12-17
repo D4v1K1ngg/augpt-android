@@ -79,6 +79,50 @@ async function bing(q) {
   }));
 }
 
+/* ------------------------------ busca de imagens (referências para identificar fotos) ------------------------------ */
+
+const ehImagemUrl = (u) => /^https?:\/\//.test(u || '');
+
+async function imagensSearxng(q) {
+  const r = await http(`${searxngUrl}/search?q=${encodeURIComponent(q)}&format=json&categories=images&safesearch=1`, { json: true, timeout: 12000 });
+  const d = JSON.parse(r.texto);
+  return (d.results || []).map((x) => ({ miniatura: x.thumbnail_src || x.img_src, titulo: limpo(x.title), pagina: x.url })).filter((x) => ehImagemUrl(x.miniatura));
+}
+
+async function imagensBing(q) {
+  const r = await http(`https://www.bing.com/images/search?q=${encodeURIComponent(q)}&form=HDRSC2&first=1&safeSearch=Moderate`);
+  const doc = html(r.texto);
+  const out = [];
+  for (const a of doc.querySelectorAll('a.iusc')) {
+    try {
+      const m = JSON.parse(a.getAttribute('m') || '{}');
+      if (ehImagemUrl(m.turl || m.murl)) out.push({ miniatura: m.turl || m.murl, titulo: limpo(m.t || ''), pagina: m.purl || '' });
+    } catch { /* item sem dados */ }
+  }
+  return out;
+}
+
+async function imagensCommons(q) {
+  const u = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=8&gsrsearch=${encodeURIComponent(q)}&prop=imageinfo&iiprop=url&iiurlwidth=320&format=json&origin=*`;
+  const r = await http(u, { json: true, timeout: 10000 });
+  const d = JSON.parse(r.texto);
+  return Object.values(d.query?.pages || {}).map((p) => ({ miniatura: p.imageinfo?.[0]?.thumburl, titulo: limpo(String(p.title || '').replace(/^File:|\.\w+$/g, '')), pagina: p.imageinfo?.[0]?.descriptionurl || '' })).filter((x) => ehImagemUrl(x.miniatura));
+}
+
+/** Algumas imagens (miniaturas) para um termo: SearXNG se ligado, senão Bing Imagens, senão Wikimedia Commons. */
+export async function buscarImagens(q, quantas = 4) {
+  const fontes = [...(searxngUrl ? [imagensSearxng] : []), imagensBing, imagensCommons];
+  for (const f of fontes) {
+    try {
+      const l = await f(q);
+      if (l.length) return l.slice(0, quantas);
+    } catch (e) {
+      console.warn('[imagens]', f.name, e?.message || e);
+    }
+  }
+  return [];
+}
+
 /* SearXNG opcional (Termux no celular ou um servidor externo, ex.: o PC) */
 let searxngUrl = '';
 let searxngFalhou = 0;

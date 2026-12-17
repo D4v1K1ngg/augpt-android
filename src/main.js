@@ -129,7 +129,7 @@ async function garantirModelo() {
   estado.carregando = true;
   atualizarTopo();
   try {
-    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp, visao: cfg.visao !== false });
+    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp, visao: cfg.visao !== false, detalheImagem: cfg.detalheImagem || 1120 });
   } finally {
     estado.carregando = false;
     atualizarTopo();
@@ -269,11 +269,26 @@ function blocoPensamento(texto, aberto = false) {
   return d;
 }
 
+/** "Comparado com": as possibilidades com a semelhança medida e as fotos de referência. */
+function blocoIdentificacao(lista) {
+  const d = document.createElement('details');
+  d.className = 'identificacao';
+  const comNota = lista.some((h) => h.nota != null);
+  d.innerHTML = `<summary>${ICONES.imagem}<span>${comNota ? 'Como foi conferido' : 'Possibilidades consideradas'}</span>${ICONES.seta}</summary>
+    ${lista.map((h) => `<div class="hipotese">
+      <div class="hip-cab"><b>${esc(h.nome)}</b>${h.nota != null ? `<span class="hip-nota">${Math.round(h.nota * 100)}%</span>` : ''}</div>
+      ${h.nota != null ? `<div class="hip-barra"><i style="width:${Math.max(2, Math.round(h.nota * 100))}%"></i></div>` : ''}
+      ${h.miniaturas?.length ? `<div class="hip-fotos">${h.miniaturas.map((u, i) => `<a href="${esc(h.paginas?.[i] || u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="" loading="lazy" referrerpolicy="no-referrer"></a>`).join('')}</div>` : ''}
+    </div>`).join('')}`;
+  return d;
+}
+
 function desenharResposta(m) {
   const el = document.createElement('div');
   el.className = 'msg assistente';
   el.innerHTML = `<div class="resposta">${md(m.content, m.fontes)}</div>`;
   if (m.pensamento) el.prepend(blocoPensamento(m.pensamento));
+  if (m.identificacao?.length) el.append(blocoIdentificacao(m.identificacao));
   if (m.fontes?.length) el.append(cartoesFontes(m.fontes));
   el.append(barraAcoes(m));
   $('conversa').append(el);
@@ -507,6 +522,13 @@ function criarCockpit(el) {
         dados.nomes.forEach((n) => etiqueta(e, n, 'ok'));
       }
       if (nome === 'ver') passo('ver', dados.imagens > 1 ? `Olhando ${dados.imagens} imagens` : 'Olhando a imagem');
+      if (nome === 'observar') passo('observar', 'Observando a foto com atenção');
+      if (nome === 'hipoteses') {
+        const e = passo('hipoteses', 'Possibilidades');
+        dados.nomes.forEach((n) => etiqueta(e, n));
+      }
+      if (nome === 'referencias') passo('referencias', 'Buscando fotos de referência na web');
+      if (nome === 'comparar') passo('comparar', 'Comparando a foto (MobileCLIP)');
       if (nome === 'escrever' && (dados.documentos || dados.imagens)) { passo('escrever', 'Escrevendo a resposta'); return; }
       if (nome === 'escrever') {
         const t = dados.semPesquisa ? 'Respondendo sem pesquisar' : dados.semResultados ? 'A busca não respondeu — usando o que o modelo sabe' : `Escrevendo com ${dados.fontes} ${dados.fontes === 1 ? 'fonte' : 'fontes'}`;
@@ -613,7 +635,7 @@ async function enviar(texto) {
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
     const nomeModelo = modeloAtual()?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
-    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}) };
+    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}) };
     if (blocoPensa) {
       blocoPensa.classList.remove('ativo');
       blocoPensa.open = false;
@@ -625,6 +647,7 @@ async function enviar(texto) {
     cancelAnimationFrame(quadro);
     caixa.classList.remove('cursor');
     caixa.innerHTML = md(final, r.fontes);
+    if (r.identificacao?.length) el.append(blocoIdentificacao(r.identificacao));
     if (r.fontes?.length) el.append(cartoesFontes(r.fontes));
     el.append(barraAcoes(resposta));
     rolar();

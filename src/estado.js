@@ -19,6 +19,8 @@ const PADRAO = {
   gpu: true, // Gemma 4 (LiteRT-LM) tenta a GPU primeiro
   embeddings: true, // usa o EmbeddingGemma na pesquisa (se baixado)
   mtp: 'auto',
+  detalheImagem: 1120, // tokens por imagem no Gemma 4 (280 | 560 | 1120)
+  identificar: true, // usa o MobileCLIP (se baixado) para conferir o que está na foto
   visao: true, // carrega a parte de visão dos modelos que veem imagens // drafter MTP do Gemma 4: 'auto' | 'ligado' | 'desligado'
   testes: [], // histórico do teste de velocidade
   searxng: 'off', // off | termux | externo
