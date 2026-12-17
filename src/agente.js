@@ -10,7 +10,7 @@
  *  - antes de escrever, o modelo confere se as fontes respondem; se não, uma 2ª rodada mirada no que falta.
  */
 import { conversar } from './motor.js';
-import { buscar, escolher, ler, dominio, notasPorPalavras } from './pesquisa.js';
+import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos } from './pesquisa.js';
 import * as embeddings from './embeddings.js';
 
 const agora = () => new Date();
@@ -286,7 +286,7 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '' } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [] } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
   const comResumo = (sis) => (resumo ? `${sis}\n\nResumo da conversa até aqui (o usuário pode se referir a isso):\n${resumo}` : sis);
   // quanto da conversa entrou na resposta, para a tela avisar quando o começo já não cabe
@@ -301,6 +301,19 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     return h;
   };
   const tipo = tipoDoPedido(pergunta);
+
+  // anexos: imagem → o modelo olha direto; arquivos → viram as fontes (sem web)
+  if (imagens.length || documentos.length) {
+    const doc = documentos.length ? await fontesDosDocumentos(documentos, pergunta, contexto, imagens.length, ui) : { bloco: '', fontes: [] };
+    if (imagens.length) ui.etapa('ver', { imagens: imagens.length });
+    ui.etapa('escrever', { documentos: doc.fontes.length, imagens: imagens.length });
+    const sis = comResumo(imagens.length && !doc.bloco ? VISAO : DOCUMENTOS(doc.bloco, imagens.length));
+    const r = await conversar(
+      [{ role: 'system', content: sis }, ...hist(sis, 1500, 4, 900), { role: 'user', content: pergunta || (imagens.length ? 'Descreva a imagem.' : 'Resuma o arquivo.') }],
+      { maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto, imagens },
+    );
+    return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, uso, tipo: 'anexo' };
+  }
 
   ui.etapa('entender', { tipo });
   const plano = await planejar(pergunta, historico, modo, prof, tipo, resumo);
@@ -363,6 +376,50 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     { maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto },
   );
   return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo, uso };
+}
+
+/* ------------------------------ anexos ------------------------------ */
+
+const VISAO = `Você é o AuGPT, assistente rodando no celular do usuário. Hoje é ${hoje()}.
+Responda em português do Brasil, direto, sem se apresentar. O usuário mandou imagem(ns): olhe com atenção e responda sobre o que está nelas.
+Se tiver texto na imagem, leia com cuidado. Se não der para ver algo com certeza, diga.`;
+
+const DOCUMENTOS = (bloco, imagens) => `Você é o AuGPT, assistente rodando no celular do usuário. Hoje é ${hoje()}.
+Responda em português do Brasil usando os ARQUIVOS abaixo (enviados pelo usuário)${imagens ? ' e a(s) imagem(ns) que ele mandou' : ''}.
+Regras:
+- Comece DIRETO pela resposta, sem cumprimentar e sem dizer "analisei o arquivo".
+- Cite o arquivo e a página quando ajudar, no formato [1], [2] (número do arquivo).
+- Se os trechos não trazem a resposta, diga isso em uma frase; não invente.
+- Resumos: tópicos curtos com títulos (##).
+
+ARQUIVOS:
+${bloco}`;
+
+/**
+ * Transforma os arquivos anexados em fontes: inteiros se couberem; senão, os trechos mais ligados à pergunta
+ * (EmbeddingGemma ou palavras), como nas páginas da pesquisa.
+ */
+async function fontesDosDocumentos(documentos, pergunta, contexto, nImagens, ui) {
+  // ~55% do contexto para os arquivos (cada imagem gasta uns 300 tokens)
+  const orcamento = Math.max(2500, Math.floor((contexto * 0.55 - nImagens * 300) * 3.5));
+  const total = documentos.reduce((n, d) => n + d.texto.length, 0);
+  ui.etapa('documentos', { nomes: documentos.map((d) => d.nome), inteiros: total <= orcamento });
+  let usados;
+  if (total <= orcamento) {
+    usados = documentos.map((d) => ({ titulo: d.nome, texto: d.texto }));
+  } else {
+    const lidas = documentos.map((d) => ({
+      url: `arquivo:${d.nome}`, titulo: d.nome, site: 'arquivo',
+      trechos: emTrechos(d.texto.split(/\n+/).map((b) => b.trim()).filter(Boolean), 600),
+    }));
+    const pergunta2 = pergunta || 'resumo dos pontos principais';
+    const { fontes } = await escolherTrechos(lidas, pergunta2, Math.floor(orcamento / documentos.length), ui);
+    // arquivo nenhum fica de fora: quem o usuário mandou é fonte mesmo com nota baixa
+    usados = documentos.map((d) => fontes.find((f) => f.titulo === d.nome) || lidas.find((l) => l.titulo === d.nome)).map((l) => ({ titulo: l.titulo, texto: l.texto || l.trechos.slice(0, 6).join('\n') }));
+  }
+  const bloco = usados.map((u, i) => `[${i + 1}] ${u.titulo}\n${u.texto}`).join('\n\n');
+  const fontes = usados.map((u, i) => ({ n: i + 1, url: '', titulo: u.titulo, site: 'arquivo' }));
+  return { bloco, fontes };
 }
 
 /** Tira o cumprimento/"analisei as fontes" que modelos pequenos insistem em pôr no começo. */

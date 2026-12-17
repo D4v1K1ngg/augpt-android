@@ -41,11 +41,19 @@
         <span>Editando a mensagem: ao enviar, a resposta é refeita a partir dela.</span>
         <button class="botao pequeno secundario" id="cancelarEdicao" type="button">Cancelar</button>
       </div>
+      <div id="menuAnexo" class="menu-modo" hidden>
+        <button type="button" data-anexo="imagem"><b>Foto ou imagem</b><small>Da galeria ou da câmera · só modelos que veem imagens</small></button>
+        <button type="button" data-anexo="arquivo"><b>Arquivo</b><small>PDF, Word (.docx), texto, CSV… · todos os modelos</small></button>
+      </div>
+      <div id="anexosBarra" class="anexos-barra" hidden></div>
       <div class="linha-modo">
         <button id="btnModo" class="pilula" type="button"></button>
         <span id="dica" class="dica"></span>
       </div>
       <div class="caixa">
+        <button class="icone redondo" id="btnAnexo" type="button" aria-label="Anexar">
+          <svg viewBox="0 0 24 24"><path d="M21 11.5 12.6 20a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.6 7.5"/></svg>
+        </button>
         <textarea id="entrada" rows="1" placeholder="Pergunte ou pesquise…" enterkeyhint="send"></textarea>
         <button class="icone redondo" id="btnMic" type="button" aria-label="Falar">
           <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>

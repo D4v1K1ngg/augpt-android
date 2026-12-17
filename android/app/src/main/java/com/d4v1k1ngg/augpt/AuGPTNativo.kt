@@ -23,6 +23,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 import com.getcapacitor.annotation.Permission
 import com.getcapacitor.annotation.PermissionCallback
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
@@ -482,6 +483,7 @@ class AuGPTNativo : Plugin() {
     private var chaveCarregada: String? = null
     private var backendAtual = ""
     private var mtpAtual = ""
+    private var visaoAtual = false
     private var geracao: Job? = null
 
     /** "auto" | "ligado" | "desligado" → modo do MTP (drafter de previsão de vários tokens). */
@@ -510,23 +512,27 @@ class AuGPTNativo : Plugin() {
         val querGpu = call.getBoolean("gpu", true) ?: true
         val tokens = call.getInt("contexto", 8192) ?: 8192
         val mtp = call.getString("mtp") ?: "auto"
-        val chave = "$caminho|$querGpu|$tokens|$mtp"
+        val querVisao = call.getBoolean("visao", false) ?: false
+        val chave = "$caminho|$querGpu|$tokens|$mtp|$querVisao"
         escopo.launch {
             if (motor != null && chave == chaveCarregada) {
-                call.resolve(JSObject().put("backend", backendAtual).put("mtp", mtpAtual))
+                call.resolve(JSObject().put("backend", backendAtual).put("mtp", mtpAtual).put("visao", visaoAtual))
                 return@launch
             }
             liberarMotor()
             // mede leitura/geração de verdade em cada resposta (getBenchmarkInfo)
             try { ExperimentalFlags.enableBenchmark = true } catch (_: Throwable) {}
-            val tentativas = mutableListOf<Pair<String, String>>()
+            // (backend, mtp, visão): sem conseguir com tudo, tenta tirando o MTP e depois a visão
+            val tentativas = mutableListOf<Triple<String, String, Boolean>>()
             for (b in if (querGpu) listOf("gpu", "cpu") else listOf("cpu")) {
-                tentativas.add(b to mtp)
-                if (mtp != "desligado") tentativas.add(b to "desligado")
+                tentativas.add(Triple(b, mtp, querVisao))
+                if (mtp != "desligado") tentativas.add(Triple(b, "desligado", querVisao))
+                if (querVisao) tentativas.add(Triple(b, "desligado", false))
             }
             var erro: Throwable? = null
             var erroMtp: String? = null
-            for ((b, m) in tentativas) {
+            var erroVisao: String? = null
+            for ((b, m, v) in tentativas) {
                 var e: Engine? = null
                 try {
                     e = Engine(
@@ -536,6 +542,8 @@ class AuGPTNativo : Plugin() {
                             maxNumTokens = tokens,
                             cacheDir = context.cacheDir.path,
                             speculativeDecodingConfig = SpeculativeDecodingConfig(mode = modoMtp(m)),
+                            visionBackend = if (v) (if (b == "gpu") Backend.GPU() else Backend.CPU()) else null,
+                            maxNumImages = if (v) 4 else null,
                         ),
                     )
                     e.initialize()
@@ -543,9 +551,14 @@ class AuGPTNativo : Plugin() {
                     chaveCarregada = chave
                     backendAtual = b
                     mtpAtual = m
-                    call.resolve(JSObject().put("backend", b).put("mtp", m).put("erroGpu", if (b == "cpu") erro?.message else null).put("erroMtp", erroMtp))
+                    visaoAtual = v
+                    call.resolve(
+                        JSObject().put("backend", b).put("mtp", m).put("visao", v)
+                            .put("erroGpu", if (b == "cpu") erro?.message else null).put("erroMtp", erroMtp).put("erroVisao", erroVisao),
+                    )
                     return@launch
                 } catch (t: Throwable) {
+                    if (v) erroVisao = t.message ?: t.toString()
                     if (m != "desligado") erroMtp = t.message ?: t.toString()
                     erro = t
                     try { e?.close() } catch (_: Throwable) {}
@@ -605,6 +618,8 @@ class AuGPTNativo : Plugin() {
         val temperatura = call.getDouble("temperatura") ?: 0.6
         val maxTokens = call.getInt("maxTokens", 1024) ?: 1024
         val historico = call.getArray("historico")
+        val imagens = call.getArray("imagens")?.let { a -> (0 until a.length()).map { a.getString(it).removePrefix("file://") } } ?: emptyList()
+        if (imagens.isNotEmpty() && !visaoAtual) return call.reject("O modelo foi carregado sem a parte de visão. Recarregue com imagens ligadas.")
         val iniciais = mutableListOf<Message>()
         if (historico != null) {
             for (i in 0 until historico.length()) {
@@ -624,7 +639,9 @@ class AuGPTNativo : Plugin() {
             val conversa = m.createConversation(config)
             val texto = StringBuilder()
             try {
-                conversa.sendMessageAsync(mensagem).collect { pedaco ->
+                val fluxo = if (imagens.isEmpty()) conversa.sendMessageAsync(mensagem)
+                else conversa.sendMessageAsync(Contents.of(imagens.map { Content.ImageFile(it) } + Content.Text(mensagem)))
+                fluxo.collect { pedaco ->
                     texto.append(pedaco.toString())
                     notifyListeners("litertToken", JSObject().put("id", id).put("texto", texto.toString()))
                 }
@@ -662,6 +679,7 @@ class AuGPTNativo : Plugin() {
         chaveCarregada = null
         backendAtual = ""
         mtpAtual = ""
+        visaoAtual = false
     }
 
     override fun handleOnDestroy() {

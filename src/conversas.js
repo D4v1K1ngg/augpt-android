@@ -61,7 +61,7 @@ export async function salvar(c) {
   c.atualizada = Date.now();
   if (c.titulo === 'Nova conversa') c.titulo = tituloDe(c.mensagens);
   await escreverJson(`${PASTA}/${c.id}.json`, c.mensagens);
-  const meta = { id: c.id, titulo: c.titulo, modelo: c.modelo, criada: c.criada, atualizada: c.atualizada, ...(c.resumo ? { resumo: c.resumo } : {}) };
+  const meta = { id: c.id, titulo: c.titulo, modelo: c.modelo, criada: c.criada, atualizada: c.atualizada, ...(c.resumo ? { resumo: c.resumo } : {}), ...(c.documentos?.length ? { documentos: c.documentos } : {}) };
   const i = indice.findIndex((x) => x.id === c.id);
   if (i >= 0) indice[i] = meta; else indice.push(meta);
   await salvarIndice();

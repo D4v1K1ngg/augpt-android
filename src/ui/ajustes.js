@@ -103,7 +103,7 @@ export const paginaModelos = {
         botoes = `<button class="botao pequeno ${bloqueado ? 'secundario' : ''}" data-baixar="${m.id}" type="button">Baixar${m.gb ? ` · ${m.gb} GB` : ''}</button>`;
       }
       return `<div class="cartao-modelo ${emUso ? 'em-uso' : ''}" data-id="${m.id}">
-        <div class="cab"><strong>${esc(m.nome)}</strong>${m.motor === 'litert' ? '<span class="selo">GPU</span>' : '<span class="selo cpu">CPU</span>'}${rec?.id === m.id ? '<span class="selo rec">Recomendado</span>' : ''}<span class="tam">${m.gb ? `${m.gb} GB` : tem ? gb(tamanhos[i]) : ''}</span></div>
+        <div class="cab"><strong>${esc(m.nome)}</strong>${m.motor === 'litert' ? '<span class="selo">GPU</span>' : '<span class="selo cpu">CPU</span>'}${m.visao ? '<span class="selo visao">vê imagens</span>' : ''}${rec?.id === m.id ? '<span class="selo rec">Recomendado</span>' : ''}<span class="tam">${m.gb ? `${m.gb} GB` : tem ? gb(tamanhos[i]) : ''}</span></div>
         <p>${esc(m.desc)}</p>
         <p class="compat">${selo(av.nivel)} ${esc(av.texto)}${velocidade(m.id) ? ` · ${velocidade(m.id)}` : ''}</p>
         <div class="botoes">${botoes}</div>
@@ -396,6 +396,7 @@ const paginaAvancado = {
     el.innerHTML = `
       <h3>Gemma 4 (LiteRT-LM)</h3>
       ${campo('Usar a GPU', 'Se a GPU não iniciar, o app usa o processador', chave('chGpu', cfg.gpu))}
+      ${campo('Ver imagens', 'Carrega a parte de visão do Gemma 4 (usa um pouco mais de memória e demora uns segundos a mais para abrir)', chave('chVisao', cfg.visao !== false))}
       ${campo('Aceleração MTP', 'Um modelo auxiliar adivinha os próximos tokens e o Gemma só confere. Mesma qualidade, geração mais rápida. Automático liga só quando compensa', segmentado('mtp', [['auto', 'Automático'], ['ligado', 'Ligado'], ['desligado', 'Desligado']], cfg.mtp))}
       <h3>llama.cpp (Qwen3, LFM2, .gguf)</h3>
       ${campo('Núcleos usados', `Este celular tem ${a.nucleos}. Menos núcleos = esquenta menos`, segmentado('threads', [[4, '4'], [6, '6'], [8, '8']], cfg.threads))}
@@ -404,6 +405,7 @@ const paginaAvancado = {
       <p class="sx-nota">As mudanças valem a partir do próximo carregamento do modelo.</p>`;
     ligarSegmentados(el, () => motor.descarregar().then(() => avisar('modelo')));
     $('chGpu').onchange = (e) => { cfg.gpu = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
+    $('chVisao').onchange = (e) => { cfg.visao = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
   },
 };
 

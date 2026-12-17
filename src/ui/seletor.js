@@ -33,7 +33,7 @@ const paginaSeletor = {
       const estadoMotor = carregado === m.id ? `carregado · ${(motor.backendCarregado() || '').toUpperCase()}` : '';
       return `<button class="item-modelo ${atual ? 'atual' : ''}" data-id="${m.id}" type="button">
         <span class="radio">${atual ? '●' : ''}</span>
-        <span class="txt"><b>${esc(m.nome)}</b>
+        <span class="txt"><b>${esc(m.nome)}${m.visao ? ' <span class="selo visao">vê imagens</span>' : ''}</b>
           <small>${m.motor === 'litert' ? 'GPU (LiteRT-LM)' : 'CPU (llama.cpp)'}${v ? ` · ${v.toFixed(1)} tok/s` : ''}${estadoMotor ? ` · ${estadoMotor}` : ''}</small>
           ${['pesado', 'nao-cabe', 'incompativel'].includes(av.nivel) ? `<small class="alerta">${ROTULO_NIVEL[av.nivel]}: ${esc(av.texto)}</small>` : ''}
         </span></button>`;
@@ -42,6 +42,7 @@ const paginaSeletor = {
     el.innerHTML = `
       ${baixados.length ? `<div class="lista-modelos">${baixados.map(item).join('')}</div>` : '<p class="sx-nota">Nenhum modelo baixado ainda.</p>'}
       ${emAndamento.length ? `<h3>Baixando</h3>${emAndamento.map((m) => `<p class="progresso-txt" data-dl="${m.id}">${esc(m.nome)} · ${esc(dl.textoProgresso(m.id) || 'Começando…')}</p>`).join('')}` : ''}
+      <p class="sx-nota">Só os modelos marcados com “vê imagens” entendem fotos e prints. Arquivos (PDF, Word, texto) funcionam com todos.</p>
       <button class="botao pequeno secundario largo" id="maisModelos" type="button">${ICONES.baixar} Baixar ou gerenciar modelos</button>`;
 
     el.querySelectorAll('.item-modelo').forEach((b) => {

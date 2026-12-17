@@ -326,3 +326,28 @@ html[data-texto="grande"] .resposta, html[data-texto="grande"] .balao { font-siz
 #ppPronto { width: 100%; margin-top: 16px; }
 .intro .orbe { --t: 64px; }
 .menu-modo[hidden] { display: none; }
+/* anexos */
+#btnAnexo svg { width: 20px; height: 20px; }
+.anexos-barra { display: flex; flex-direction: column; gap: 6px; margin: 2px 0 6px; }
+.anexos-barra[hidden] { display: none; }
+.linha-anexos { display: flex; gap: 6px; overflow-x: auto; align-items: center; padding-bottom: 2px; scrollbar-width: none; }
+.linha-anexos > small { color: var(--mudo); font-size: 12px; flex-shrink: 0; }
+.chip-arquivo { display: inline-flex; align-items: center; gap: 5px; padding: 5px 6px 5px 9px; border: 1px solid var(--linha); border-radius: 11px; background: var(--painel2); font-size: 12.5px; white-space: nowrap; max-width: 240px; flex-shrink: 0; }
+.chip-arquivo svg { width: 15px; height: 15px; flex-shrink: 0; color: var(--ouro); }
+.chip-arquivo small { color: var(--mudo); font-size: 11px; }
+.chip-arquivo.novo { border-color: rgba(226, 171, 71, .5); }
+.chip-arquivo button, .mini-imagem button { background: none; border: 0; color: var(--mudo); font-size: 17px; line-height: 1; padding: 0 3px; }
+.mini-imagem { position: relative; flex-shrink: 0; }
+.mini-imagem img { width: 58px; height: 58px; object-fit: cover; border-radius: 11px; border: 1px solid var(--linha); display: block; }
+.mini-imagem button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; background: #000c; color: #fff; font-size: 15px; padding: 0; }
+.alerta-anexo { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ouro2); }
+.alerta-anexo .botao { flex-shrink: 0; }
+.coluna-usuario { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 86%; min-width: 0; }
+.coluna-usuario .balao { max-width: 100%; }
+.anexos-msg { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.anexos-msg img { width: 120px; height: 120px; object-fit: cover; border-radius: 14px; border: 1px solid var(--linha); }
+.selo.visao { background: rgba(120, 170, 230, .14); color: #a9c8ee; }
+div.fonte { cursor: default; }
+div.fonte .site svg { width: 12px; height: 12px; vertical-align: -2px; }
+.menu-modo button[data-anexo] b { font-size: 14.5px; }
+.anexos-msg { align-items: center; }

@@ -47,6 +47,8 @@ export const modeloCarregado = () => carregado?.id || null;
 /** 'gpu' | 'cpu' do modelo carregado, para mostrar no topo. */
 export const backendCarregado = () => carregado?.backend || null;
 /** true se o Gemma 4 carregou com o drafter MTP (ligado ou automático). */
+/** O modelo carregado consegue ver imagens agora? */
+export const visaoCarregada = () => !!carregado?.visao;
 export const mtpCarregado = () => !!carregado?.mtp && carregado.mtp !== 'desligado';
 
 export async function descarregar() {
@@ -57,20 +59,22 @@ export async function descarregar() {
 }
 
 /** Carrega o modelo (ou reaproveita se já estiver com as mesmas opções). */
-export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto' } = {}, aoProgresso) {
+export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true } = {}, aoProgresso) {
   const litert = m.motor === 'litert';
-  const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}`;
+  const comVisao = litert && !!m.visao && visao;
+  const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}|${comVisao}`;
   if (carregado?.chave === chave) return;
   await descarregar();
   if (!nativo) {
     await new Promise((r) => setTimeout(r, 400));
-    carregado = { id: m.id, chave, motor: litert ? 'litert' : 'llama', backend: litert && gpu ? 'gpu' : 'cpu' };
+    carregado = { id: m.id, chave, motor: litert ? 'litert' : 'llama', backend: litert && gpu ? 'gpu' : 'cpu', visao: comVisao };
     return;
   }
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
-    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp });
-    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp };
+    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao });
+    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao };
+    if (comVisao && !r.visao) console.warn('[motor] a parte de visão não iniciou:', r.erroVisao);
     if (r.erroMtp) console.warn('[motor] MTP não iniciou, seguindo sem ele:', r.erroMtp);
     if (gpu && r.backend !== 'gpu') console.warn('[motor] GPU indisponível, usando CPU:', r.erroGpu);
     return;
@@ -120,7 +124,7 @@ async function gerar(mensagens, opcoes = {}) {
 
 let seqLitert = 0;
 /** Gemma 4 pelo LiteRT-LM: o sistema vira systemInstruction, o meio vira histórico e a última mensagem é enviada. */
-async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken } = {}) {
+async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, imagens = [] } = {}) {
   const id = `g${++seqLitert}`;
   const sistema = mensagens.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const resto = mensagens.filter((m) => m.role !== 'system');
@@ -141,7 +145,7 @@ async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoT
     aoToken?.(semPensamento(d.texto));
   });
   try {
-    const r = await Nativo.litertGerar({ id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens });
+    const r = await Nativo.litertGerar({ id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens, imagens });
     const texto = semPensamento(r.texto);
     const seg = (performance.now() - inicio) / 1000;
     // medida do próprio motor (só a geração, sem a leitura do prompt); sem ela, estimativa

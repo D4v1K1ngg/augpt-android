@@ -5,7 +5,7 @@
   "description": "AuGPT para Android — pesquisa na web, voz e modelo local (llama.cpp) rodando no próprio celular.",
   "scripts": {
     "postinstall": "node scripts/otimizar-llama.cjs",
-    "build": "esbuild src/main.js --bundle --format=iife --target=chrome110 --outfile=www/app.js",
+    "build": "esbuild src/main.js --bundle --format=iife --target=chrome110 --outfile=www/app.js && mkdir -p www/pdfjs && cp node_modules/pdfjs-dist/build/pdf.min.mjs node_modules/pdfjs-dist/build/pdf.worker.min.mjs www/pdfjs/",
     "sync": "npm run build && npx cap sync android",
     "apk": "npm run sync && cd android && ./gradlew assembleDebug"
   },
@@ -18,7 +18,9 @@
     "@capacitor/file-transfer": "^3.0.1",
     "@capacitor/filesystem": "^9.0.0",
     "@huggingface/tokenizers": "^0.2.0",
-    "llama-cpp-capacitor": "0.1.5"
+    "fflate": "^0.8.4",
+    "llama-cpp-capacitor": "0.1.5",
+    "pdfjs-dist": "^4.10.38"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",

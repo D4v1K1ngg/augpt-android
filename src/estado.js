@@ -18,7 +18,8 @@ const PADRAO = {
   extras: [], // modelos adicionados por URL ou importados do celular
   gpu: true, // Gemma 4 (LiteRT-LM) tenta a GPU primeiro
   embeddings: true, // usa o EmbeddingGemma na pesquisa (se baixado)
-  mtp: 'auto', // drafter MTP do Gemma 4: 'auto' | 'ligado' | 'desligado'
+  mtp: 'auto',
+  visao: true, // carrega a parte de visão dos modelos que veem imagens // drafter MTP do Gemma 4: 'auto' | 'ligado' | 'desligado'
   testes: [], // histórico do teste de velocidade
   searxng: 'off', // off | termux | externo
   searxngUrl: '',
@@ -65,6 +66,9 @@ export const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${Math.roun
 
 export const ICONES = {
   lapis: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>',
+  clipe: '<svg viewBox="0 0 24 24"><path d="M21 11.5 12.6 20a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L15.6 7.5"/></svg>',
+  imagem: '<svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/></svg>',
+  arquivo: '<svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>',
   raio: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   falar: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   copiar: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',

@@ -20,6 +20,7 @@ import { abrirAjustes, configurarAjustes, aplicarAparencia, atualizarPainelSearx
 import { abrirSeletor, configurarSeletor } from './ui/seletor.js';
 import { abrirGaveta, fecharGaveta, gavetaAberta, configurarGaveta } from './ui/gaveta.js';
 import { abrirPrimeirosPassos } from './ui/primeiros.js';
+import * as anexos from './anexos.js';
 
 /** A conversa aberta: { id, titulo, modelo, criada, atualizada, mensagens: [{ role, content, fontes?, info? }] } */
 let atual = conv.nova(cfg.modelo);
@@ -108,7 +109,7 @@ async function garantirModelo() {
   estado.carregando = true;
   atualizarTopo();
   try {
-    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp });
+    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp, visao: cfg.visao !== false });
   } finally {
     estado.carregando = false;
     atualizarTopo();
@@ -182,7 +183,14 @@ async function boasVindas() {
 function desenharUsuario(texto, indice) {
   const el = document.createElement('div');
   el.className = 'msg usuario';
-  el.innerHTML = `<button class="icone editar" type="button" aria-label="Editar">${ICONES.lapis}</button><div class="balao">${esc(texto)}</div>`;
+  const m = atual.mensagens[indice];
+  const lista = m?.anexos || anexosDoEnvio || [];
+  const extras = lista.length
+    ? `<div class="anexos-msg">${lista.map((a) => (a.tipo === 'imagem'
+      ? `<img src="${a.miniatura}" alt="${esc(a.nome)}">`
+      : `<span class="chip-arquivo">${ICONES.arquivo}${esc(a.nome)}</span>`)).join('')}</div>`
+    : '';
+  el.innerHTML = `<button class="icone editar" type="button" aria-label="Editar">${ICONES.lapis}</button><div class="coluna-usuario">${extras}${texto ? `<div class="balao">${esc(texto)}</div>` : ''}</div>`;
   el.querySelector('.editar').onclick = () => comecarEdicao(indice);
   $('conversa').append(el);
   return el;
@@ -192,7 +200,9 @@ function cartoesFontes(fontes) {
   const d = document.createElement('div');
   d.className = 'fontes';
   d.innerHTML = fontes
-    .map((f) => `<a class="fonte" href="${esc(f.url)}" target="_blank" rel="noopener"><b>${f.n}</b><span class="site">${esc(f.site)}</span><span class="tit">${esc(f.titulo)}</span></a>`)
+    .map((f) => (f.url
+      ? `<a class="fonte" href="${esc(f.url)}" target="_blank" rel="noopener"><b>${f.n}</b><span class="site">${esc(f.site)}</span><span class="tit">${esc(f.titulo)}</span></a>`
+      : `<div class="fonte"><b>${f.n}</b><span class="site">${ICONES.arquivo} ${esc(f.site)}</span><span class="tit">${esc(f.titulo)}</span></div>`))
     .join('');
   return d;
 }
@@ -216,10 +226,13 @@ function barraAcoes(m) {
     }
     if (a === 'copiar') { await navigator.clipboard?.writeText(m.content).catch(() => {}); aviso('Copiado'); }
     if (a === 'refazer' && !estado.gerando) {
-      const pergunta = atual.mensagens[atual.mensagens.length - 2]?.content;
+      const anterior = atual.mensagens[atual.mensagens.length - 2];
       atual.mensagens = atual.mensagens.slice(0, -2);
       redesenhar();
-      if (pergunta) enviar(pergunta);
+      if (anterior) {
+        pendentes = (anterior.anexos || []).filter((a) => a.tipo === 'imagem');
+        enviar(anterior.content);
+      }
     }
   };
   return d;
@@ -249,11 +262,93 @@ function desenharMensagens() {
 
 function redesenhar() {
   fimEdicao();
+  desenharAnexos();
   atualizarMemoria();
   if (!atual.mensagens.length && !atual.resumo) { $('conversa').innerHTML = ''; return boasVindas(); }
   desenharMensagens();
   rolar(true);
 }
+
+/* ------------------------------ anexos ------------------------------ */
+
+let pendentes = []; // anexos escolhidos para a próxima mensagem
+let anexosDoEnvio = null; // os da mensagem sendo desenhada agora (ainda não está em atual.mensagens)
+
+/** Um modelo que vê imagens, de preferência já baixado. */
+async function modeloQueVe() {
+  const lista = todosModelos().filter((x) => x.visao && x.id !== cfg.modelo);
+  for (const x of lista) if ((await motor.baixado(x)) > 0) return x;
+  return lista[0];
+}
+
+async function desenharAnexos() {
+  const barra = $('anexosBarra');
+  const docs = atual.documentos || [];
+  if (!pendentes.length && !docs.length) { barra.hidden = true; barra.innerHTML = ''; return; }
+  const m = modeloAtual();
+  const temImagem = pendentes.some((a) => a.tipo === 'imagem');
+  let alerta = '';
+  if (temImagem && m && !m.visao) {
+    const outro = await modeloQueVe();
+    const baixado = outro && (await motor.baixado(outro)) > 0;
+    alerta = `<div class="alerta-anexo">O ${esc(m.nome)} não vê imagens.${outro ? ` <button class="botao pequeno" id="usarVisao" type="button">${baixado ? `Usar ${esc(outro.nome)}` : `Baixar ${esc(outro.nome)}`}</button>` : ''}</div>`;
+  }
+  barra.innerHTML = `${docs.length ? `<div class="linha-anexos"><small>Nesta conversa:</small>${docs.map((d) => `<span class="chip-arquivo">${ICONES.arquivo}${esc(d.nome)}<small>${esc(anexos.tamanhoLegivel(d))}</small><button type="button" data-tirar-doc="${d.id}" aria-label="Tirar">×</button></span>`).join('')}</div>` : ''}
+    ${pendentes.length ? `<div class="linha-anexos">${pendentes.map((a, i) => (a.tipo === 'imagem'
+      ? `<span class="mini-imagem"><img src="${a.miniatura}" alt=""><button type="button" data-tirar="${i}" aria-label="Tirar">×</button></span>`
+      : `<span class="chip-arquivo novo">${ICONES.arquivo}${esc(a.nome)}<small>${esc(anexos.tamanhoLegivel(a))}</small><button type="button" data-tirar="${i}" aria-label="Tirar">×</button></span>`)).join('')}</div>` : ''}
+    ${alerta}`;
+  barra.hidden = false;
+  $('usarVisao')?.addEventListener('click', async () => {
+    const outro = await modeloQueVe();
+    if (!outro) return;
+    if ((await motor.baixado(outro)) > 0) trocarModelo(outro.id);
+    else abrirAjustes('modelos');
+  });
+}
+$('anexosBarra').onclick = async (e) => {
+  const i = e.target.closest('[data-tirar]')?.dataset.tirar;
+  if (i !== undefined) {
+    const [a] = pendentes.splice(Number(i), 1);
+    if (a) anexos.apagar(a);
+    return desenharAnexos();
+  }
+  const id = e.target.closest('[data-tirar-doc]')?.dataset.tirarDoc;
+  if (id) {
+    atual.documentos = (atual.documentos || []).filter((d) => d.id !== id);
+    if (atual.mensagens.length) await conv.salvar(atual).catch(() => {});
+    aviso('Arquivo tirado da conversa');
+    desenharAnexos();
+  }
+};
+$('btnAnexo').onclick = (e) => {
+  e.stopPropagation();
+  fecharMenuModo();
+  $('menuAnexo').hidden = !$('menuAnexo').hidden;
+};
+$('menuAnexo').onclick = async (e) => {
+  const tipo = e.target.closest('[data-anexo]')?.dataset.anexo;
+  if (!tipo) return;
+  $('menuAnexo').hidden = true;
+  const arquivos = await anexos.escolher(tipo);
+  for (const f of arquivos) {
+    if (pendentes.length >= 6) { aviso('No máximo 6 anexos por mensagem'); break; }
+    try {
+      aviso(`Preparando ${f.name}…`, 1500);
+      pendentes.push(await anexos.preparar(f));
+    } catch (er) {
+      aviso(er.message, 5000);
+    }
+  }
+  if (pendentes.filter((a) => a.tipo === 'imagem').length > 4) {
+    aviso('O modelo vê até 4 imagens por mensagem: deixei as 4 primeiras');
+    const imgs = pendentes.filter((a) => a.tipo === 'imagem');
+    imgs.slice(4).forEach((a) => anexos.apagar(a));
+    pendentes = pendentes.filter((a) => a.tipo !== 'imagem' || imgs.indexOf(a) < 4);
+  }
+  desenharAnexos();
+};
+document.addEventListener('click', (e) => { if (!e.target.closest('#menuAnexo')) $('menuAnexo').hidden = true; });
 
 /* ------------------------------ editar e reenviar ------------------------------ */
 
@@ -263,6 +358,8 @@ function comecarEdicao(indice) {
   if (!m) return;
   estado.editando = indice;
   entrada.value = m.content;
+  pendentes = (m.anexos || []).filter((a) => a.tipo === 'imagem');
+  desenharAnexos();
   ajustarAltura();
   $('barraEdicao').hidden = false;
   $('avisoMemoria').hidden = true;
@@ -372,6 +469,12 @@ function criarCockpit(el) {
         if (dados.nova && ler) paginas.set(dados.url, etiqueta(ler, dados.site, 'lendo'));
         else { const s = paginas.get(dados.url); if (s) s.className = `etiqueta ${dados.ok ? 'ok' : 'falhou'}`; }
       }
+      if (nome === 'documentos') {
+        const e = passo('documentos', dados.inteiros ? 'Lendo os arquivos inteiros' : 'Procurando nos arquivos o que responde');
+        dados.nomes.forEach((n) => etiqueta(e, n, 'ok'));
+      }
+      if (nome === 'ver') passo('ver', dados.imagens > 1 ? `Olhando ${dados.imagens} imagens` : 'Olhando a imagem');
+      if (nome === 'escrever' && (dados.documentos || dados.imagens)) { passo('escrever', 'Escrevendo a resposta'); return; }
       if (nome === 'escrever') {
         const t = dados.semPesquisa ? 'Respondendo sem pesquisar' : dados.semResultados ? 'A busca não respondeu — usando o que o modelo sabe' : `Escrevendo com ${dados.fontes} ${dados.fontes === 1 ? 'fonte' : 'fontes'}`;
         passo('escrever', t);
@@ -391,7 +494,17 @@ let ultimoCorte = false;
 async function enviar(texto) {
   ultimoCorte = false;
   texto = String(texto || '').trim();
-  if (!texto || estado.gerando) return;
+  if ((!texto && !pendentes.length) || estado.gerando) return;
+  const imagensPend = pendentes.filter((a) => a.tipo === 'imagem');
+  if (imagensPend.length && !modeloAtual()?.visao) {
+    desenharAnexos();
+    return aviso(`O ${modeloAtual()?.nome || 'modelo'} não vê imagens. Troque para um Gemma 4 ou tire a imagem.`, 5000);
+  }
+  const anexosMsg = pendentes;
+  pendentes = [];
+  const novosDocs = anexosMsg.filter((a) => a.tipo === 'arquivo');
+  if (novosDocs.length) atual.documentos = [...(atual.documentos || []), ...novosDocs.map(({ id, nome, letras, paginas }) => ({ id, nome, letras, paginas }))];
+  desenharAnexos();
   const falando = estado.perguntouFalando;
   estado.perguntouFalando = false;
   $('entrada').value = '';
@@ -407,7 +520,9 @@ async function enviar(texto) {
   }
   $('avisoMemoria').hidden = true;
   if (!atual.mensagens.length && !atual.resumo) $('conversa').innerHTML = '';
+  anexosDoEnvio = anexosMsg;
   desenharUsuario(texto, atual.mensagens.length);
+  anexosDoEnvio = null;
   rolar(true);
 
   const el = document.createElement('div');
@@ -426,7 +541,15 @@ async function enviar(texto) {
   try {
     await garantirModelo();
     atual.modelo = cfg.modelo;
-    const r = await responder(texto, atual.mensagens, { modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '' }, {
+    const imagens = [];
+    for (const a of imagensPend) imagens.push(motor.nativo ? await anexos.caminhoAbsoluto(a.caminho) : a.caminho);
+    const documentos = [];
+    for (const d of atual.documentos || []) {
+      const t = await anexos.lerTexto(d.id);
+      if (t) documentos.push({ nome: d.nome, texto: t });
+    }
+    if (imagens.length && motor.nativo && !motor.visaoCarregada()) throw new Error('A parte de visão do modelo não iniciou neste celular. Tente fechar e abrir o app.');
+    const r = await responder(texto, atual.mensagens, { modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos }, {
       etapa: (n, d) => cockpit.etapa(n, d),
       texto: (t) => {
         parcial = t;
@@ -441,7 +564,7 @@ async function enviar(texto) {
     const nomeModelo = modeloAtual()?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
     const resposta = { role: 'assistant', content: final, fontes: r.fontes, info };
-    atual.mensagens.push({ role: 'user', content: texto }, resposta);
+    atual.mensagens.push({ role: 'user', content: texto, ...(anexosMsg.length ? { anexos: anexosMsg } : {}) }, resposta);
     await conv.salvar(atual).catch((e) => console.warn('[conversas]', e));
     cancelAnimationFrame(quadro);
     caixa.classList.remove('cursor');
@@ -539,7 +662,7 @@ configurarAjustes({
 configurarSeletor(trocarModelo);
 configurarGaveta({ abrirConversa, novaConversa, atualId: () => atual.id });
 
-ouvirEvento('modelo', atualizarTopo);
+ouvirEvento('modelo', () => { atualizarTopo(); if (pendentes.length) desenharAnexos(); });
 ouvirEvento('ajustes', (campo) => { if (['modo', 'profundidade'].includes(campo)) atualizarModo(); });
 ouvirEvento('searxng', atualizarModo);
 ouvirEvento('baixou', (id) => {
