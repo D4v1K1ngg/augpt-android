@@ -291,3 +291,38 @@ html[data-texto="grande"] .resposta, html[data-texto="grande"] .balao { font-siz
 #benchIniciar { margin-top: 12px; width: 100%; }
 #benchLimpar { margin-top: 12px; }
 .campo:has(.segmentado[data-campo="mtp"]) { flex-direction: column; align-items: stretch; }
+/* modos prontos */
+.compositor { position: relative; }
+.menu-modo { position: absolute; left: 12px; right: 12px; bottom: calc(100% - 4px); background: var(--painel2); border: 1px solid var(--linha); border-radius: 16px; padding: 6px; box-shadow: 0 -12px 30px rgba(0,0,0,.45); z-index: 20; display: flex; flex-direction: column; }
+.menu-modo button { text-align: left; background: none; border: 0; color: inherit; padding: 10px 12px; border-radius: 11px; font: inherit; }
+.menu-modo button b { display: block; font-weight: 600; }
+.menu-modo button small { color: var(--mudo); font-size: 12.5px; }
+.menu-modo button.sel { background: rgba(230, 180, 90, .12); }
+.menu-modo button.sel b { color: var(--ouro, #e8b860); }
+#btnModo svg { width: 14px; height: 14px; }
+#btnModo svg.seta { width: 13px; height: 13px; opacity: .7; }
+/* faixas acima da caixa (memória, edição) */
+.aviso-faixa { display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 2px 0 6px; border: 1px solid var(--linha); border-radius: 12px; background: var(--painel2); font-size: 13px; color: var(--mudo); }
+.aviso-faixa span { flex: 1; min-width: 0; }
+.aviso-faixa .botao { flex-shrink: 0; }
+.aviso-faixa[hidden] { display: none; }
+/* editar mensagem */
+.msg.usuario { align-items: center; gap: 4px; }
+.msg.usuario .editar { opacity: .45; width: 32px; height: 32px; flex-shrink: 0; }
+.msg.usuario .editar svg { width: 16px; height: 16px; }
+/* resumo da conversa anterior */
+.resumo-anterior { border: 1px dashed var(--linha); border-radius: 14px; padding: 8px 12px; margin-bottom: 12px; color: var(--mudo); }
+.resumo-anterior summary { cursor: pointer; font-size: 13.5px; }
+.resumo-anterior .resposta { font-size: 14px; margin-top: 6px; }
+/* primeiros passos */
+.intro { text-align: center; }
+.intro .orbe { margin: 6px auto 10px; }
+.intro p { color: var(--mudo); }
+.passo-intro { display: flex; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--linha); }
+.passo-intro .num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--painel2); border: 1px solid var(--linha); font-weight: 700; flex-shrink: 0; }
+.passo-intro.feito .num { background: var(--ouro, #e8b860); color: #1a140b; }
+.passo-intro > div { flex: 1; min-width: 0; }
+.passo-intro p { margin: 4px 0 10px; color: var(--mudo); font-size: 13.5px; }
+#ppPronto { width: 100%; margin-top: 16px; }
+.intro .orbe { --t: 64px; }
+.menu-modo[hidden] { display: none; }

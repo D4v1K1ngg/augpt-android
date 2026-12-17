@@ -32,6 +32,15 @@
     <button id="btnFim" class="ir-fim" type="button" aria-label="Ir para o fim" hidden><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>
 
     <footer class="compositor">
+      <div id="menuModo" class="menu-modo" hidden></div>
+      <div id="avisoMemoria" class="aviso-faixa" hidden>
+        <span>Conversa longa: o começo já não cabe na memória do modelo.</span>
+        <button class="botao pequeno" id="resumirConversa" type="button">Resumir e continuar</button>
+      </div>
+      <div id="barraEdicao" class="aviso-faixa" hidden>
+        <span>Editando a mensagem: ao enviar, a resposta é refeita a partir dela.</span>
+        <button class="botao pequeno secundario" id="cancelarEdicao" type="button">Cancelar</button>
+      </div>
       <div class="linha-modo">
         <button id="btnModo" class="pilula" type="button"></button>
         <span id="dica" class="dica"></span>

@@ -43,11 +43,45 @@ export function tipoDoPedido(texto) {
 
 /* ------------------------------ histórico ------------------------------ */
 
-function historicoCurto(historico, turnos = 4, porMensagem = 1200) {
-  return historico
+/** Estimativa de tokens (português: ~3,5 letras por token). */
+export const tokensDe = (t) => Math.ceil(String(t || '').length / 3.5);
+
+/**
+ * As últimas mensagens que cabem: no máximo `turnos` idas e voltas, cada uma cortada em `porMensagem` letras,
+ * e só até sobrar espaço no contexto do modelo depois do que já está `reservado` (sistema, fontes, resposta).
+ */
+function historicoCurto(historico, turnos = 4, porMensagem = 1200, reservado = 0, contexto = 0) {
+  const todas = historico.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-turnos * 2);
+  if (!contexto) return todas.map((m) => ({ role: m.role, content: String(m.content).slice(0, porMensagem) }));
+  let livre = contexto - reservado;
+  const fica = [];
+  for (let i = todas.length - 1; i >= 0; i--) {
+    const c = String(todas[i].content).slice(0, porMensagem);
+    const t = tokensDe(c) + 8;
+    if (t > livre) break;
+    livre -= t;
+    fica.unshift({ role: todas[i].role, content: c });
+  }
+  // o Gemma quer começar pelo usuário
+  while (fica.length && fica[0].role === 'assistant') fica.shift();
+  return fica;
+}
+
+/** Resume uma conversa longa em poucas linhas, para continuar numa conversa nova sem perder o fio. */
+export async function resumirConversa(mensagens, resumoAnterior = '') {
+  const texto = mensagens
     .filter((m) => m.role === 'user' || m.role === 'assistant')
-    .slice(-turnos * 2)
-    .map((m) => ({ role: m.role, content: String(m.content).slice(0, porMensagem) }));
+    .map((m) => `${m.role === 'user' ? 'Usuário' : 'AuGPT'}: ${String(m.content).slice(0, 700)}`)
+    .join('\n\n')
+    .slice(-9000);
+  const r = await conversar(
+    [
+      { role: 'system', content: 'Resuma a conversa abaixo em português do Brasil, em no máximo 8 tópicos curtos: o que o usuário quer, o que já foi respondido (com nomes, números e conclusões) e o que ficou pendente. Só os tópicos, sem introdução.' },
+      { role: 'user', content: `${resumoAnterior ? `Resumo do que veio antes:\n${resumoAnterior}\n\n` : ''}Conversa:\n${texto}` },
+    ],
+    { maxTokens: 400, temperatura: 0.2 },
+  );
+  return String(r.texto || '').trim();
 }
 
 function lerJson(t) {
@@ -76,12 +110,12 @@ Responda SOMENTE com JSON, sem mais nada: {"pesquisar": true, "consultas": ["...
 
 const PARECE_PESQUISA = /\b(melhor|melhores|preco|quanto custa|vale a pena|comparar|versus|vs|noticia|hoje|agora|atual|lancament\w*|review|especifica\w*|onde comprar|clima|previsao|quem e|quando|202\d)\b/;
 
-export async function planejar(pergunta, historico, modo, prof, tipo) {
+export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '') {
   if (modo === 'nunca') return { pesquisar: false, consultas: [] };
   let plano = null;
   try {
     const { texto } = await conversar(
-      [{ role: 'system', content: PLANEJADOR(prof.consultas, tipo) }, ...historicoCurto(historico, 2, 500), { role: 'user', content: pergunta }],
+      [{ role: 'system', content: PLANEJADOR(prof.consultas, tipo) + (resumo ? `\n\nResumo da conversa até aqui:\n${resumo.slice(0, 1200)}` : '') }, ...historicoCurto(historico, 2, 500), { role: 'user', content: pergunta }],
       { maxTokens: 200, temperatura: 0.2 },
     );
     plano = lerJson(texto);
@@ -252,20 +286,33 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal' } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '' } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
+  const comResumo = (sis) => (resumo ? `${sis}\n\nResumo da conversa até aqui (o usuário pode se referir a isso):\n${resumo}` : sis);
+  // quanto da conversa entrou na resposta, para a tela avisar quando o começo já não cabe
+  const uso = { lembra: 0, tokens: 0 };
+  const hist = (sis, saida, turnos = 6, porMensagem = 1200) => {
+    const reservado = tokensDe(sis) + tokensDe(pergunta) + saida + 64;
+    const h = historicoCurto(historico, turnos, porMensagem, reservado, contexto);
+    // cortou por falta de espaço (não só pelo limite de idas e voltas)?
+    uso.cortou = h.length < historicoCurto(historico, turnos, porMensagem).length;
+    uso.lembra = h.length;
+    uso.tokens = reservado - saida + h.reduce((n, m) => n + tokensDe(m.content) + 8, 0);
+    return h;
+  };
   const tipo = tipoDoPedido(pergunta);
 
   ui.etapa('entender', { tipo });
-  const plano = await planejar(pergunta, historico, modo, prof, tipo);
+  const plano = await planejar(pergunta, historico, modo, prof, tipo, resumo);
 
   if (!plano.pesquisar) {
     ui.etapa('escrever', { semPesquisa: true });
+    const sis = comResumo(CONVERSA);
     const r = await conversar(
-      [{ role: 'system', content: CONVERSA }, ...historicoCurto(historico), { role: 'user', content: pergunta }],
+      [{ role: 'system', content: sis }, ...hist(sis, 1200), { role: 'user', content: pergunta }],
       { maxTokens: 1200, temperatura: 0.7, aoToken: ui.texto },
     );
-    return { ...r, fontes: [] };
+    return { ...r, fontes: [], uso };
   }
 
   const excluir = new Set();
@@ -275,15 +322,12 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
 
   if (!lidas.length && !candidatos.length) {
     ui.etapa('escrever', { semResultados: true });
+    const sis = comResumo(`${CONVERSA}\nA busca na internet não devolveu nada agora (sem conexão ou buscadores bloqueados). Avise isso em uma frase e responda com o que você sabe, deixando claro o que pode estar desatualizado.`);
     const r = await conversar(
-      [
-        { role: 'system', content: `${CONVERSA}\nA busca na internet não devolveu nada agora (sem conexão ou buscadores bloqueados). Avise isso em uma frase e responda com o que você sabe, deixando claro o que pode estar desatualizado.` },
-        ...historicoCurto(historico),
-        { role: 'user', content: pergunta },
-      ],
+      [{ role: 'system', content: sis }, ...hist(sis, 1000), { role: 'user', content: pergunta }],
       { maxTokens: 1000, temperatura: 0.6, aoToken: ui.texto },
     );
-    return { ...r, fontes: [] };
+    return { ...r, fontes: [], uso };
   }
 
   let escolha = lidas.length ? await escolherTrechos(lidas, pergunta, prof.porPagina, ui) : { fontes: [] };
@@ -313,11 +357,12 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   }
 
   ui.etapa('escrever', { fontes: fontes.length, comSentido: escolha.comSentido });
+  const sis = comResumo(ESCRITOR(blocoFontes, tipo));
   const r = await conversar(
-    [{ role: 'system', content: ESCRITOR(blocoFontes, tipo) }, ...historicoCurto(historico, 2, 800), { role: 'user', content: pergunta }],
+    [{ role: 'system', content: sis }, ...hist(sis, 1500, 2, 800), { role: 'user', content: pergunta }],
     { maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto },
   );
-  return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo };
+  return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo, uso };
 }
 
 /** Tira o cumprimento/"analisei as fontes" que modelos pequenos insistem em pôr no começo. */

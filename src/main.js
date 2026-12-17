@@ -5,7 +5,7 @@
 import { App } from '@capacitor/app';
 import { $, cfg, salvarCfg, estado, modeloAtual, acharModelo, aviso, ICONES, ouvir as ouvirEvento, avisar, registrarVelocidade } from './estado.js';
 import * as motor from './motor.js';
-import { responder, PROFUNDIDADE } from './agente.js';
+import { responder, PROFUNDIDADE, resumirConversa, tokensDe } from './agente.js';
 import { ouvir, pararDeOuvir, estaOuvindo, falar, calar } from './voz.js';
 import { md, esc } from './md.js';
 import { usarSearxng, testarSearxng } from './pesquisa.js';
@@ -19,6 +19,7 @@ import { folhaAberta, voltarFolha } from './ui/folha.js';
 import { abrirAjustes, configurarAjustes, aplicarAparencia, atualizarPainelSearxng } from './ui/ajustes.js';
 import { abrirSeletor, configurarSeletor } from './ui/seletor.js';
 import { abrirGaveta, fecharGaveta, gavetaAberta, configurarGaveta } from './ui/gaveta.js';
+import { abrirPrimeirosPassos } from './ui/primeiros.js';
 
 /** A conversa aberta: { id, titulo, modelo, criada, atualizada, mensagens: [{ role, content, fontes?, info? }] } */
 let atual = conv.nova(cfg.modelo);
@@ -58,24 +59,44 @@ function atualizarTopo() {
   $('orbe').classList.toggle('trabalhando', estado.gerando || estado.carregando);
 }
 
-const MODOS = {
-  auto: { rotulo: 'Pesquisa: automática', dica: 'O AuGPT decide quando buscar na web' },
-  sempre: { rotulo: 'Pesquisa: sempre', dica: 'Toda pergunta busca na web' },
-  nunca: { rotulo: 'Pesquisa: desligada', dica: 'Só o modelo, sem internet' },
-};
+/** Jeitos de responder prontos: cada um ajusta a pesquisa e a profundidade juntas. */
+const PRESETS = [
+  ['rapido', 'Rápido', 'Busca só quando precisa, 3 páginas', { modo: 'auto', profundidade: 'rapida' }],
+  ['auto', 'Automático', 'Decide quando buscar, 5 páginas e confere', { modo: 'auto', profundidade: 'normal' }],
+  ['pesquisa', 'Pesquisa', 'Sempre busca, 5 páginas e confere', { modo: 'sempre', profundidade: 'normal' }],
+  ['profundo', 'Profundo', 'Sempre busca, 8 páginas e 2 rodadas', { modo: 'sempre', profundidade: 'funda' }],
+  ['conversa', 'Só conversa', 'Sem internet, só o modelo', { modo: 'nunca' }],
+];
+const presetAtual = () => PRESETS.find(([, , , v]) => v.modo === cfg.modo && (!v.profundidade || v.profundidade === cfg.profundidade));
+
 function atualizarModo() {
   const b = $('btnModo');
-  b.innerHTML = `<svg viewBox="0 0 24 24" style="width:14px;height:14px"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>${MODOS[cfg.modo].rotulo}`;
+  const p = presetAtual();
+  b.innerHTML = `${ICONES.raio}${p ? p[1] : 'Personalizado'}${ICONES.seta}`;
   b.classList.toggle('ligada', cfg.modo !== 'nunca');
   const sxTxt = { ok: ' · SearXNG ✓', iniciando: ' · SearXNG iniciando…', fora: ' · SearXNG fora do ar' }[estado.searxng] || '';
-  $('dica').textContent = `${MODOS[cfg.modo].dica} · ${PROFUNDIDADE[cfg.profundidade].nome}${sxTxt}`;
+  $('dica').textContent = `${p ? p[2] : `Pesquisa ${cfg.modo} · ${PROFUNDIDADE[cfg.profundidade].nome}`}${sxTxt}`;
 }
-$('btnModo').onclick = () => {
-  const ordem = ['auto', 'sempre', 'nunca'];
-  cfg.modo = ordem[(ordem.indexOf(cfg.modo) + 1) % 3];
-  salvarCfg();
-  atualizarModo();
+function fecharMenuModo() { $('menuModo').hidden = true; }
+$('btnModo').onclick = (e) => {
+  e.stopPropagation();
+  const menu = $('menuModo');
+  if (!menu.hidden) return fecharMenuModo();
+  const atualId = presetAtual()?.[0];
+  menu.innerHTML = PRESETS.map(([id, nome, dica]) => `<button type="button" data-p="${id}" class="${id === atualId ? 'sel' : ''}"><b>${nome}</b><small>${dica}</small></button>`).join('');
+  menu.hidden = false;
 };
+$('menuModo').onclick = (e) => {
+  const id = e.target.closest('[data-p]')?.dataset.p;
+  const p = PRESETS.find((x) => x[0] === id);
+  if (!p) return;
+  Object.assign(cfg, p[3]);
+  salvarCfg();
+  fecharMenuModo();
+  atualizarModo();
+  aviso(`Modo ${p[1]}`);
+};
+document.addEventListener('click', (e) => { if (!e.target.closest('#menuModo')) fecharMenuModo(); });
 
 /* ------------------------------ modelo ------------------------------ */
 
@@ -158,10 +179,11 @@ async function boasVindas() {
   c.querySelectorAll('.sugestao').forEach((b) => (b.onclick = () => enviar(b.textContent)));
 }
 
-function desenharUsuario(texto) {
+function desenharUsuario(texto, indice) {
   const el = document.createElement('div');
   el.className = 'msg usuario';
-  el.innerHTML = `<div class="balao">${esc(texto)}</div>`;
+  el.innerHTML = `<button class="icone editar" type="button" aria-label="Editar">${ICONES.lapis}</button><div class="balao">${esc(texto)}</div>`;
+  el.querySelector('.editar').onclick = () => comecarEdicao(indice);
   $('conversa').append(el);
   return el;
 }
@@ -213,13 +235,82 @@ function desenharResposta(m) {
   return el;
 }
 
-function redesenhar() {
+function desenharMensagens() {
   const c = $('conversa');
   c.innerHTML = '';
-  if (!atual.mensagens.length) return boasVindas();
-  atual.mensagens.forEach((m) => (m.role === 'user' ? desenharUsuario(m.content) : desenharResposta(m)));
+  if (atual.resumo) {
+    const r = document.createElement('details');
+    r.className = 'resumo-anterior';
+    r.innerHTML = `<summary>Continuação de uma conversa anterior</summary><div class="resposta">${md(atual.resumo)}</div>`;
+    c.append(r);
+  }
+  atual.mensagens.forEach((m, i) => (m.role === 'user' ? desenharUsuario(m.content, i) : desenharResposta(m)));
+}
+
+function redesenhar() {
+  fimEdicao();
+  atualizarMemoria();
+  if (!atual.mensagens.length && !atual.resumo) { $('conversa').innerHTML = ''; return boasVindas(); }
+  desenharMensagens();
   rolar(true);
 }
+
+/* ------------------------------ editar e reenviar ------------------------------ */
+
+function comecarEdicao(indice) {
+  if (estado.gerando) return aviso('Espere a resposta terminar.');
+  const m = atual.mensagens[indice];
+  if (!m) return;
+  estado.editando = indice;
+  entrada.value = m.content;
+  ajustarAltura();
+  $('barraEdicao').hidden = false;
+  $('avisoMemoria').hidden = true;
+  entrada.focus();
+}
+function fimEdicao() {
+  estado.editando = null;
+  $('barraEdicao').hidden = true;
+}
+$('cancelarEdicao').onclick = () => { fimEdicao(); entrada.value = ''; ajustarAltura(); };
+
+/* ------------------------------ memória da conversa ------------------------------ */
+
+/** Quanto do contexto do modelo a conversa inteira ocuparia (estimativa). */
+function usoDaMemoria() {
+  const t = atual.mensagens.reduce((n, m) => n + tokensDe(m.content) + 8, tokensDe(atual.resumo || ''));
+  return t / (cfg.contexto || 8192);
+}
+function atualizarMemoria(cortou = false) {
+  const uso = usoDaMemoria();
+  $('avisoMemoria').hidden = !(cortou || uso > 0.6) || estado.gerando;
+}
+$('resumirConversa').onclick = async () => {
+  if (estado.gerando) return;
+  const btn = $('resumirConversa');
+  btn.disabled = true;
+  btn.textContent = 'Resumindo…';
+  estado.gerando = true;
+  atualizarTopo();
+  try {
+    await garantirModelo();
+    const resumo = await resumirConversa(atual.mensagens, atual.resumo);
+    if (!resumo) throw new Error('O modelo não conseguiu resumir. Tente de novo.');
+    const antiga = atual;
+    atual = conv.nova(cfg.modelo);
+    atual.resumo = resumo;
+    atual.titulo = `${antiga.titulo.replace(/ \(cont\.\)$/, '')} (cont.)`;
+    aviso('Conversa resumida: continue daqui');
+  } catch (e) {
+    aviso(e.message, 5000);
+  } finally {
+    estado.gerando = false;
+    btn.disabled = false;
+    btn.textContent = 'Resumir e continuar';
+    atualizarTopo();
+    redesenhar();
+  }
+};
 
 // botão "ir para o fim" quando a conversa está rolada para cima
 $('conversa').addEventListener('scroll', () => {
@@ -296,7 +387,9 @@ function criarCockpit(el) {
 
 /* ------------------------------ enviar ------------------------------ */
 
+let ultimoCorte = false;
 async function enviar(texto) {
+  ultimoCorte = false;
   texto = String(texto || '').trim();
   if (!texto || estado.gerando) return;
   const falando = estado.perguntouFalando;
@@ -304,9 +397,17 @@ async function enviar(texto) {
   $('entrada').value = '';
   ajustarAltura();
   calar();
+  fecharMenuModo();
 
-  if (!atual.mensagens.length) $('conversa').innerHTML = '';
-  desenharUsuario(texto);
+  // reenvio de uma mensagem editada: o que vinha depois dela sai
+  if (estado.editando != null) {
+    atual.mensagens = atual.mensagens.slice(0, estado.editando);
+    fimEdicao();
+    desenharMensagens();
+  }
+  $('avisoMemoria').hidden = true;
+  if (!atual.mensagens.length && !atual.resumo) $('conversa').innerHTML = '';
+  desenharUsuario(texto, atual.mensagens.length);
   rolar(true);
 
   const el = document.createElement('div');
@@ -325,7 +426,7 @@ async function enviar(texto) {
   try {
     await garantirModelo();
     atual.modelo = cfg.modelo;
-    const r = await responder(texto, atual.mensagens, { modo: cfg.modo, profundidade: cfg.profundidade }, {
+    const r = await responder(texto, atual.mensagens, { modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '' }, {
       etapa: (n, d) => cockpit.etapa(n, d),
       texto: (t) => {
         parcial = t;
@@ -335,9 +436,10 @@ async function enviar(texto) {
     const seg = (performance.now() - inicio) / 1000;
     cockpit.fim(seg);
     registrarVelocidade(motor.modeloCarregado(), r.porSegundo);
+    ultimoCorte = !!r.uso?.cortou;
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
     const nomeModelo = modeloAtual()?.nome || '';
-    const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s`;
+    const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
     const resposta = { role: 'assistant', content: final, fontes: r.fontes, info };
     atual.mensagens.push({ role: 'user', content: texto }, resposta);
     await conv.salvar(atual).catch((e) => console.warn('[conversas]', e));
@@ -357,6 +459,7 @@ async function enviar(texto) {
     estado.gerando = false;
     $('btnEnviar').classList.remove('gerando');
     atualizarTopo();
+    atualizarMemoria(ultimoCorte);
   }
 }
 
@@ -476,6 +579,7 @@ window.addEventListener('beforeunload', () => calar());
   else redesenhar();
   dl.retomar();
   await aparelho();
+  if (!cfg.introVista) abrirPrimeirosPassos();
   if (cfg.searxng !== 'off') prepararSearxng();
   // a pesquisa melhorada (se baixada) já fica pronta para a primeira pergunta
   embeddings.preCarregar().catch((e) => console.warn('[embeddings]', e));
