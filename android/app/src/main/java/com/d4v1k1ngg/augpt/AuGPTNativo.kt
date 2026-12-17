@@ -29,6 +29,12 @@ import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
+import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.BenchmarkInfo
+import com.google.ai.edge.litertlm.benchmark
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -475,24 +481,52 @@ class AuGPTNativo : Plugin() {
     private var motor: Engine? = null
     private var chaveCarregada: String? = null
     private var backendAtual = ""
+    private var mtpAtual = ""
     private var geracao: Job? = null
 
-    /** Carrega um .litertlm. Tenta a GPU e cai para a CPU se a GPU não iniciar. */
+    /** "auto" | "ligado" | "desligado" → modo do MTP (drafter de previsão de vários tokens). */
+    private fun modoMtp(m: String?): SpeculativeDecodingMode = when (m) {
+        "ligado" -> SpeculativeDecodingMode.ON
+        "desligado" -> SpeculativeDecodingMode.OFF
+        else -> SpeculativeDecodingMode.ADAPTIVE
+    }
+
+    private fun infoParaJs(i: BenchmarkInfo): JSObject = JSObject()
+        .put("inicio", i.initTimeInSecond)
+        .put("primeiroToken", i.timeToFirstTokenInSecond)
+        .put("tokensEntrada", i.lastPrefillTokenCount)
+        .put("tokensSaida", i.lastDecodeTokenCount)
+        .put("leitura", i.lastPrefillTokensPerSecond)
+        .put("geracao", i.lastDecodeTokensPerSecond)
+
+    /**
+     * Carrega um .litertlm. Tenta a GPU e cai para a CPU se a GPU não iniciar.
+     * Com MTP ligado ou automático, se o drafter não iniciar tenta de novo sem ele.
+     */
+    @OptIn(ExperimentalApi::class)
     @PluginMethod
     fun litertCarregar(call: PluginCall) {
         val caminho = call.getString("caminho")?.removePrefix("file://") ?: return call.reject("caminho vazio")
         val querGpu = call.getBoolean("gpu", true) ?: true
         val tokens = call.getInt("contexto", 8192) ?: 8192
-        val chave = "$caminho|$querGpu|$tokens"
+        val mtp = call.getString("mtp") ?: "auto"
+        val chave = "$caminho|$querGpu|$tokens|$mtp"
         escopo.launch {
             if (motor != null && chave == chaveCarregada) {
-                call.resolve(JSObject().put("backend", backendAtual))
+                call.resolve(JSObject().put("backend", backendAtual).put("mtp", mtpAtual))
                 return@launch
             }
             liberarMotor()
-            val tentativas = if (querGpu) listOf("gpu", "cpu") else listOf("cpu")
+            // mede leitura/geração de verdade em cada resposta (getBenchmarkInfo)
+            try { ExperimentalFlags.enableBenchmark = true } catch (_: Throwable) {}
+            val tentativas = mutableListOf<Pair<String, String>>()
+            for (b in if (querGpu) listOf("gpu", "cpu") else listOf("cpu")) {
+                tentativas.add(b to mtp)
+                if (mtp != "desligado") tentativas.add(b to "desligado")
+            }
             var erro: Throwable? = null
-            for (b in tentativas) {
+            var erroMtp: String? = null
+            for ((b, m) in tentativas) {
                 var e: Engine? = null
                 try {
                     e = Engine(
@@ -501,15 +535,18 @@ class AuGPTNativo : Plugin() {
                             backend = if (b == "gpu") Backend.GPU() else Backend.CPU(),
                             maxNumTokens = tokens,
                             cacheDir = context.cacheDir.path,
+                            speculativeDecodingConfig = SpeculativeDecodingConfig(mode = modoMtp(m)),
                         ),
                     )
                     e.initialize()
                     motor = e
                     chaveCarregada = chave
                     backendAtual = b
-                    call.resolve(JSObject().put("backend", b).put("erroGpu", erro?.message))
+                    mtpAtual = m
+                    call.resolve(JSObject().put("backend", b).put("mtp", m).put("erroGpu", if (b == "cpu") erro?.message else null).put("erroMtp", erroMtp))
                     return@launch
                 } catch (t: Throwable) {
+                    if (m != "desligado") erroMtp = t.message ?: t.toString()
                     erro = t
                     try { e?.close() } catch (_: Throwable) {}
                 }
@@ -519,9 +556,46 @@ class AuGPTNativo : Plugin() {
     }
 
     /**
+     * Teste de velocidade do LiteRT-LM (o mesmo do Google AI Edge Gallery): libera o modelo do chat,
+     * roda N vezes e devolve cada rodada. Resolve com { rodadas: [...], backend }.
+     */
+    @OptIn(ExperimentalApi::class)
+    @PluginMethod
+    fun litertBenchmark(call: PluginCall) {
+        val caminho = call.getString("caminho")?.removePrefix("file://") ?: return call.reject("caminho vazio")
+        val gpu = call.getBoolean("gpu", true) ?: true
+        val mtp = call.getString("mtp") ?: "desligado"
+        val entrada = call.getInt("entrada", 256) ?: 256
+        val saida = call.getInt("saida", 256) ?: 256
+        val vezes = (call.getInt("rodadas", 3) ?: 3).coerceIn(1, 5)
+        escopo.launch {
+            liberarMotor()
+            val lista = org.json.JSONArray()
+            try {
+                repeat(vezes) { i ->
+                    val info = benchmark(
+                        modelPath = caminho,
+                        backend = if (gpu) Backend.GPU() else Backend.CPU(),
+                        prefillTokens = entrada,
+                        decodeTokens = saida,
+                        cacheDir = context.cacheDir.path,
+                        speculativeDecodingConfig = SpeculativeDecodingConfig(mode = modoMtp(mtp)),
+                    )
+                    lista.put(infoParaJs(info))
+                    notifyListeners("benchProgresso", JSObject().put("feitas", i + 1).put("total", vezes))
+                }
+                call.resolve(JSObject().put("rodadas", lista).put("backend", if (gpu) "gpu" else "cpu").put("mtp", mtp))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    /**
      * Gera uma resposta. Manda o texto acumulado no evento "litertToken" ({ id, texto }) e
      * resolve com { texto, parado } no fim.
      */
+    @OptIn(ExperimentalApi::class)
     @PluginMethod
     fun litertGerar(call: PluginCall) {
         val m = motor ?: return call.reject("Nenhum modelo LiteRT carregado.")
@@ -554,7 +628,9 @@ class AuGPTNativo : Plugin() {
                     texto.append(pedaco.toString())
                     notifyListeners("litertToken", JSObject().put("id", id).put("texto", texto.toString()))
                 }
-                call.resolve(JSObject().put("texto", texto.toString()).put("parado", false))
+                val r = JSObject().put("texto", texto.toString()).put("parado", false)
+                try { r.put("medida", infoParaJs(conversa.getBenchmarkInfo())) } catch (_: Throwable) {}
+                call.resolve(r)
             } catch (c: CancellationException) {
                 call.resolve(JSObject().put("texto", texto.toString()).put("parado", true))
             } catch (t: Throwable) {
@@ -585,6 +661,7 @@ class AuGPTNativo : Plugin() {
         motor = null
         chaveCarregada = null
         backendAtual = ""
+        mtpAtual = ""
     }
 
     override fun handleOnDestroy() {

@@ -54,7 +54,7 @@ function atualizarTopo() {
   chip.classList.toggle('pronto', carregado);
   chip.classList.toggle('carregando', estado.carregando);
   const be = carregado ? motor.backendCarregado() : null;
-  $('nomeModelo').textContent = !m ? 'escolher modelo' : estado.carregando ? `${m.nome} · carregando…` : `${m.nome}${be ? ` · ${be.toUpperCase()}` : ''}`;
+  $('nomeModelo').textContent = !m ? 'escolher modelo' : estado.carregando ? `${m.nome} · carregando…` : `${m.nome}${be ? ` · ${be.toUpperCase()}${motor.mtpCarregado() ? ' + MTP' : ''}` : ''}`;
   $('orbe').classList.toggle('trabalhando', estado.gerando || estado.carregando);
 }
 
@@ -87,7 +87,7 @@ async function garantirModelo() {
   estado.carregando = true;
   atualizarTopo();
   try {
-    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu });
+    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp });
   } finally {
     estado.carregando = false;
     atualizarTopo();

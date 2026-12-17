@@ -46,6 +46,8 @@ let fila = Promise.resolve(); // o llama.cpp atende um pedido por vez
 export const modeloCarregado = () => carregado?.id || null;
 /** 'gpu' | 'cpu' do modelo carregado, para mostrar no topo. */
 export const backendCarregado = () => carregado?.backend || null;
+/** true se o Gemma 4 carregou com o drafter MTP (ligado ou automático). */
+export const mtpCarregado = () => !!carregado?.mtp && carregado.mtp !== 'desligado';
 
 export async function descarregar() {
   if (ctx) await ctx.release().catch(() => {});
@@ -55,9 +57,9 @@ export async function descarregar() {
 }
 
 /** Carrega o modelo (ou reaproveita se já estiver com as mesmas opções). */
-export async function carregar(m, { threads = 6, contexto = 8192, gpu = true } = {}, aoProgresso) {
+export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto' } = {}, aoProgresso) {
   const litert = m.motor === 'litert';
-  const chave = `${m.id}|${threads}|${contexto}|${gpu}`;
+  const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}`;
   if (carregado?.chave === chave) return;
   await descarregar();
   if (!nativo) {
@@ -67,8 +69,9 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true } =
   }
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
-    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto });
-    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend };
+    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp });
+    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp };
+    if (r.erroMtp) console.warn('[motor] MTP não iniciou, seguindo sem ele:', r.erroMtp);
     if (gpu && r.backend !== 'gpu') console.warn('[motor] GPU indisponível, usando CPU:', r.erroGpu);
     return;
   }
@@ -141,7 +144,9 @@ async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoT
     const r = await Nativo.litertGerar({ id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens });
     const texto = semPensamento(r.texto);
     const seg = (performance.now() - inicio) / 1000;
-    // o LiteRT não devolve a contagem de tokens: estimativa de ~4 caracteres por token
+    // medida do próprio motor (só a geração, sem a leitura do prompt); sem ela, estimativa
+    const md = r.medida;
+    if (md?.geracao > 0) return { texto, tokens: md.tokensSaida, porSegundo: md.geracao, leitura: md.leitura, tokensEntrada: md.tokensEntrada, primeiroToken: md.primeiroToken, parado: !!r.parado, partes };
     const tokens = Math.round(texto.length / 4);
     return { texto, tokens, porSegundo: tokens / seg, parado: !!r.parado, partes };
   } finally {
@@ -209,4 +214,60 @@ async function demo(mensagens, aoToken) {
     await new Promise((r) => setTimeout(r, 18));
   }
   return { texto: saida, tokens: saida.split(/\s+/).length, porSegundo: 22 };
+}
+
+/* ------------------------------ teste de velocidade ------------------------------ */
+
+const TEXTO_TESTE = 'Explique com detalhes, em vários parágrafos, como funciona um processador de celular: núcleos, cache, GPU, NPU, consumo de energia, aquecimento e por que alguns aparelhos ficam mais lentos com o tempo. '.repeat(6);
+
+/**
+ * Mede leitura (prefill) e geração (decode) de um modelo, como o AI Edge Gallery.
+ * Gemma 4: teste nativo do LiteRT-LM. llama.cpp: uma geração fixa com as medidas do motor.
+ * Devolve { rodadas: [{ leitura, geracao, primeiroToken, inicio }], media }.
+ */
+export async function testarVelocidade(m, { gpu = true, mtp = 'desligado', entrada = 256, saida = 256, rodadas = 3, threads = 6, aoProgresso } = {}) {
+  const media = (l) => {
+    const campos = ['leitura', 'geracao', 'primeiroToken', 'inicio'];
+    const o = {};
+    for (const c of campos) {
+      const v = l.map((x) => x[c]).filter((x) => x > 0);
+      o[c] = v.length ? v.reduce((a, b) => a + b, 0) / v.length : 0;
+    }
+    return o;
+  };
+  if (!nativo) {
+    const l = [];
+    for (let i = 0; i < rodadas; i++) {
+      await new Promise((r) => setTimeout(r, 300));
+      const x = mtp !== 'desligado' ? 1.9 : 1;
+      l.push({ leitura: 1500 + Math.random() * 100, geracao: (36 + Math.random() * 2) * x, primeiroToken: 0.19, inicio: 2.1 });
+      aoProgresso?.(i + 1, rodadas);
+    }
+    return { rodadas: l, media: media(l), backend: gpu ? 'gpu' : 'cpu' };
+  }
+  await descarregar();
+  if (m.motor === 'litert') {
+    const ouv = await Nativo.addListener('benchProgresso', (d) => aoProgresso?.(d.feitas, d.total));
+    try {
+      const r = await Nativo.litertBenchmark({ caminho: await uri(m.arquivo), gpu, mtp, entrada, saida, rodadas });
+      const l = Array.from(r.rodadas || []);
+      return { rodadas: l, media: media(l), backend: r.backend };
+    } finally {
+      ouv.remove();
+    }
+  }
+  // llama.cpp: o bench do plugin não existe no Android, então mede uma geração de verdade
+  const inicioCarga = performance.now();
+  await carregar(m, { threads, contexto: 2048 });
+  const inicio = (performance.now() - inicioCarga) / 1000;
+  const l = [];
+  for (let i = 0; i < rodadas; i++) {
+    const t0 = performance.now();
+    let primeiro = 0;
+    const r = await ctx.completion({ prompt: montarPrompt(carregado.formato, [{ role: 'user', content: TEXTO_TESTE }]), n_predict: Math.min(saida, 256), temperature: 0.6, top_k: 40 }, () => { if (!primeiro) primeiro = (performance.now() - t0) / 1000; });
+    l.push({ leitura: r?.timings?.prompt_per_second || 0, geracao: r?.timings?.predicted_per_second || 0, primeiroToken: primeiro, inicio: i === 0 ? inicio : 0 });
+    aoProgresso?.(i + 1, rodadas);
+  }
+  await descarregar();
+  return { rodadas: l, media: media(l), backend: 'cpu' };
 }

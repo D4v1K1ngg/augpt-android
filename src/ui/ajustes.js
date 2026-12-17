@@ -51,7 +51,8 @@ const SECOES = [
   ['pesquisa', 'Pesquisa', 'Profundidade e SearXNG', ICONES.lupa],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
   ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
-  ['avancado', 'Avançado', 'GPU, núcleos e memória', ICONES.engrenagem],
+  ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
+  ['avancado', 'Avançado', 'GPU, MTP, núcleos e memória', ICONES.engrenagem],
   ['sobre', 'Sobre', 'Versão, aparelho e dados', ICONES.info],
 ];
 
@@ -387,6 +388,7 @@ const paginaAvancado = {
     el.innerHTML = `
       <h3>Gemma 4 (LiteRT-LM)</h3>
       ${campo('Usar a GPU', 'Se a GPU não iniciar, o app usa o processador', chave('chGpu', cfg.gpu))}
+      ${campo('Aceleração MTP', 'Um modelo auxiliar adivinha os próximos tokens e o Gemma só confere. Mesma qualidade, geração mais rápida. Automático liga só quando compensa', segmentado('mtp', [['auto', 'Automático'], ['ligado', 'Ligado'], ['desligado', 'Desligado']], cfg.mtp))}
       <h3>llama.cpp (Qwen3, LFM2, .gguf)</h3>
       ${campo('Núcleos usados', `Este celular tem ${a.nucleos}. Menos núcleos = esquenta menos`, segmentado('threads', [[4, '4'], [6, '6'], [8, '8']], cfg.threads))}
       <h3>Todos os modelos</h3>
@@ -394,6 +396,78 @@ const paginaAvancado = {
       <p class="sx-nota">As mudanças valem a partir do próximo carregamento do modelo.</p>`;
     ligarSegmentados(el, () => motor.descarregar().then(() => avisar('modelo')));
     $('chGpu').onchange = (e) => { cfg.gpu = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
+  },
+};
+
+
+/* ------------------------------ teste de velocidade ------------------------------ */
+
+const num = (v, casas = 1) => (v > 0 ? v.toFixed(casas).replace('.', ',') : '—');
+
+function cartaoTeste(t) {
+  const m = acharModelo(t.modelo);
+  const linha = (k, v, u) => `<div class="linha-info"><span>${k}</span><b>${v} <small>${u}</small></b></div>`;
+  return `<div class="info-bloco teste">
+    <div class="teste-cab"><b>${esc(m?.nome || t.modelo)} · ${t.backend.toUpperCase()}${t.mtp && t.mtp !== 'desligado' ? ' + MTP' : ''}</b><small>${new Date(t.quando).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' })} · ${t.rodadas} rodadas</small></div>
+    ${linha('Geração', num(t.media.geracao), 'tok/s')}
+    ${linha('Leitura do prompt', num(t.media.leitura, 0), 'tok/s')}
+    ${linha('Primeiro token', num(t.media.primeiroToken, 2), 's')}
+    ${t.media.inicio > 0 ? linha('Carregar o modelo', num(t.media.inicio, 1), 's') : ''}
+  </div>`;
+}
+
+const paginaVelocidade = {
+  titulo: 'Teste de velocidade',
+  async desenhar(el) {
+    const baixados = [];
+    for (const m of todosModelos()) if (await motor.baixado(m)) baixados.push(m);
+    if (!baixados.length) {
+      el.innerHTML = '<p class="sx-nota">Baixe um modelo em Ajustes → Modelos para testar a velocidade.</p>';
+      return;
+    }
+    const escolhido = acharModelo(paginaVelocidade.modelo) && baixados.some((m) => m.id === paginaVelocidade.modelo) ? paginaVelocidade.modelo : (baixados.find((m) => m.id === cfg.modelo) || baixados[0]).id;
+    paginaVelocidade.modelo = escolhido;
+    const m = acharModelo(escolhido);
+    const litert = m.motor === 'litert';
+    const ultimos = (cfg.testes || []).slice(-8).reverse();
+    el.innerHTML = `
+      <p class="sx-nota">Mede quantos tokens por segundo o modelo lê e escreve neste celular, com 256 tokens de entrada e 256 de saída. É o mesmo teste do Google AI Edge Gallery. Na pesquisa a geração fica um pouco mais lenta, porque o prompt é bem maior.</p>
+      ${campo('Modelo', '', `<select id="benchModelo" class="seletor-campo">${baixados.map((x) => `<option value="${x.id}" ${x.id === escolhido ? 'selected' : ''}>${esc(x.nome)}</option>`).join('')}</select>`)}
+      ${litert ? campo('Comparar', 'Roda o teste duas vezes: GPU sem e com MTP', chave('chComparar', paginaVelocidade.comparar ?? true)) : '<p class="sx-nota">Modelos .gguf rodam no processador (llama.cpp).</p>'}
+      <button class="botao" id="benchIniciar" type="button">Iniciar teste</button>
+      <p class="sx-nota" id="benchEstado" hidden></p>
+      <div id="benchResultados">${ultimos.map(cartaoTeste).join('')}</div>
+      ${ultimos.length ? '<button class="botao pequeno secundario" id="benchLimpar" type="button">Apagar resultados</button>' : ''}`;
+    $('benchModelo').onchange = (e) => { paginaVelocidade.modelo = e.target.value; redesenharFolha(); };
+    if ($('chComparar')) $('chComparar').onchange = (e) => { paginaVelocidade.comparar = e.target.checked; };
+    if ($('benchLimpar')) $('benchLimpar').onclick = () => { cfg.testes = []; salvarCfg(); redesenharFolha(); };
+    $('benchIniciar').onclick = async (e) => {
+      if (estado.gerando) return aviso('Espere a resposta terminar');
+      const botao = e.currentTarget;
+      const st = $('benchEstado');
+      botao.disabled = true;
+      st.hidden = false;
+      const planos = litert
+        ? ((paginaVelocidade.comparar ?? true) ? [['desligado', 'GPU sem MTP'], ['ligado', 'GPU com MTP']] : [[cfg.mtp === 'desligado' ? 'desligado' : 'ligado', 'GPU']])
+        : [['desligado', 'processador']];
+      try {
+        for (const [mtp, rotulo] of planos) {
+          st.textContent = `Testando ${rotulo}… (o celular pode esquentar um pouco)`;
+          const r = await motor.testarVelocidade(m, {
+            gpu: litert ? cfg.gpu : false, mtp, threads: cfg.threads,
+            aoProgresso: (f, t) => { st.textContent = `Testando ${rotulo}: rodada ${f} de ${t}…`; },
+          });
+          cfg.testes = [...(cfg.testes || []), { modelo: m.id, backend: r.backend, mtp, media: r.media, rodadas: r.rodadas.length, quando: Date.now() }].slice(-30);
+          salvarCfg();
+        }
+        st.hidden = true;
+      } catch (err) {
+        st.textContent = `O teste falhou: ${err.message || err}`;
+      }
+      botao.disabled = false;
+      avisar('modelo'); // o modelo do chat foi liberado; recarrega na próxima mensagem
+      if (paginaAtual() === paginaVelocidade) redesenharFolha();
+    };
   },
 };
 
@@ -433,5 +507,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, sobre: paginaSobre };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, sobre: paginaSobre };
 export { memoriaNecessaria };

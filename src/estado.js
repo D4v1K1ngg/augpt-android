@@ -17,6 +17,8 @@ const PADRAO = {
   vozSupertonic: 'M1',
   extras: [], // modelos adicionados por URL ou importados do celular
   gpu: true, // Gemma 4 (LiteRT-LM) tenta a GPU primeiro
+  mtp: 'auto', // drafter MTP do Gemma 4: 'auto' | 'ligado' | 'desligado'
+  testes: [], // histórico do teste de velocidade
   searxng: 'off', // off | termux | externo
   searxngUrl: '',
   dadosMoveis: false, // baixar modelos fora do Wi-Fi
@@ -61,6 +63,7 @@ export function aviso(texto, ms = 2600) {
 export const gb = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(2)} GB` : `${Math.round(b / 1e6)} MB`);
 
 export const ICONES = {
+  raio: '<svg viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>',
   falar: '<svg viewBox="0 0 24 24"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg>',
   copiar: '<svg viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
   refazer: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5"/></svg>',

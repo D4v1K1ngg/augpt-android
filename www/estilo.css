@@ -282,3 +282,12 @@ html[data-texto="grande"] .resposta, html[data-texto="grande"] .balao { font-siz
 .folha-alca { display: none; }
 .folha-topo { top: calc(-10px - var(--topo-seg)); padding-top: calc(10px + var(--topo-seg)); margin-top: calc(-10px - var(--topo-seg)); }
 .passo > div { min-width: 0; }
+/* teste de velocidade */
+.seletor-campo { max-width: 55%; background: var(--fundo2, #1d1a16); color: inherit; border: 1px solid var(--linha); border-radius: 10px; padding: 8px 10px; font: inherit; }
+.info-bloco.teste { margin-top: 12px; }
+.teste-cab { display: flex; flex-direction: column; gap: 2px; padding-bottom: 6px; }
+.teste-cab small { color: var(--mudo); font-size: 12.5px; }
+.linha-info b small { color: var(--mudo); font-weight: 400; font-size: 12px; }
+#benchIniciar { margin-top: 12px; width: 100%; }
+#benchLimpar { margin-top: 12px; }
+.campo:has(.segmentado[data-campo="mtp"]) { flex-direction: column; align-items: stretch; }
