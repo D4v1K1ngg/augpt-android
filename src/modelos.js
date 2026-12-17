@@ -1,10 +1,10 @@
 /**
  * Modelos que o app oferece para baixar. Dois motores:
- *  - motor 'litert' (.litertlm): LiteRT-LM do Google, com GPU — usado pelo Gemma 4.
+ *  - motor 'litert' (.litertlm): LiteRT-LM do Google, com GPU — Gemma 4, LFM2.5, Qwen3.5 e Qwen3 Thinking.
+ *    O arquivo já traz o formato de conversa e o canal de pensamento ("thought") de cada modelo.
  *  - motor padrão (.gguf): llama.cpp do plugin llama-cpp-capacitor 0.1.5, só CPU (qwen3, gemma3n, lfm2).
  *
- * O Qwen 3.5 (o 9B que você usa no PC) ainda NÃO roda aqui: a arquitetura dele é mais nova que o llama.cpp do
- * plugin. Quando o plugin atualizar, basta acrescentar uma linha nesta lista (ou colar a URL nos Ajustes).
+ * O Qwen 3.5 roda pelo LiteRT-LM (versões convertidas pela litert-community); no llama.cpp do plugin ainda não.
  */
 const HF = 'https://huggingface.co';
 
@@ -28,6 +28,39 @@ export const MODELOS = [
     url: `${HF}/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm`,
     gb: 2.59,
     motor: 'litert',
+  },
+  {
+    id: 'lfm25-2.6b',
+    nome: 'LFM2.5 2.6B',
+    desc: 'Liquid AI na GPU: lê o prompt rápido (bom para pesquisa) e tem modo de pensar. Novo no app.',
+    arquivo: 'LFM2.5-2.6B_int4_v0200.litertlm',
+    url: `${HF}/litert-community/LFM2.5-2.6B/resolve/main/LFM2.5-2.6B_int4_v0200.litertlm`,
+    gb: 1.67,
+    motor: 'litert',
+    mtp: false, // sem drafter MTP
+    pensa: true,
+  },
+  {
+    id: 'qwen35-4b',
+    nome: 'Qwen3.5 4B',
+    desc: 'Mais inteligente da família do seu Qwen do PC, na GPU. Ótimo com Think; lento para ler pesquisas longas.',
+    arquivo: 'Qwen3.5-4B_mixed_int4_gpu_composite_v0200.litertlm',
+    url: `${HF}/litert-community/Qwen3.5-4B/resolve/main/Qwen3.5-4B_mixed_int4_gpu_composite_v0200.litertlm`,
+    gb: 2.7,
+    motor: 'litert',
+    mtp: false,
+    pensa: true,
+  },
+  {
+    id: 'qwen3-4b-thinking',
+    nome: 'Qwen3 4B Thinking',
+    desc: 'Sempre raciocina antes de responder (GPU). Para matemática, lógica e problemas; mais lento.',
+    arquivo: 'Qwen3-4B-Thinking-2507.litertlm',
+    url: `${HF}/litert-community/Qwen3-4B-Thinking-2507/resolve/main/model.litertlm`,
+    gb: 2.48,
+    motor: 'litert',
+    mtp: false,
+    pensa: 'sempre', // não dá para desligar: o raciocínio aparece no bloco "Pensamento"
   },
   {
     id: 'qwen3-4b',

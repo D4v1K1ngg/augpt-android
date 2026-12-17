@@ -62,6 +62,7 @@ export async function descarregar() {
 export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true, detalheImagem = 1120 } = {}, aoProgresso) {
   const litert = m.motor === 'litert';
   const comVisao = litert && !!m.visao && visao;
+  if (m.mtp === false) mtp = 'desligado'; // modelo sem drafter: não tenta (evita uma carga que falha)
   const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}|${comVisao}|${comVisao ? detalheImagem : ''}`;
   if (carregado?.chave === chave) return;
   await descarregar();
@@ -73,7 +74,7 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mt
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
     const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao, detalheImagem });
-    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, pensar: 'nativo' };
+    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, pensar: 'nativo', sempre: m.pensa === 'sempre' };
     if (comVisao && !r.visao) console.warn('[motor] a parte de visão não iniciou:', r.erroVisao);
     if (r.erroMtp) console.warn('[motor] MTP não iniciou, seguindo sem ele:', r.erroMtp);
     if (gpu && r.backend !== 'gpu') console.warn('[motor] GPU indisponível, usando CPU:', r.erroGpu);
@@ -178,7 +179,8 @@ async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoT
     aoToken?.(sp.resposta);
   });
   try {
-    const nativoPensa = pensar && carregado?.pensar === 'nativo';
+    // modelos que sempre raciocinam (Qwen3 Thinking) ganham espaço para o pensamento mesmo com o Think desligado
+    const nativoPensa = (pensar || !!carregado?.sempre) && carregado?.pensar === 'nativo';
     const r = await Nativo.litertGerar({
       id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens: maxTokens + (nativoPensa ? 1500 : 0), imagens,
       pensar: nativoPensa, topK: amostra.topK || 64, topP: amostra.topP ?? 0.95, semente: amostra.semente || 0, repeticao: amostra.repeticao || 1,
