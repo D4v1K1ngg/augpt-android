@@ -154,6 +154,42 @@ class AuGPTSistema : Plugin() {
         f to nome
     } catch (_: Throwable) { null }
 
+    /* ------------------------------ atualizar o app ------------------------------ */
+
+    /** O Android deixa o AuGPT instalar APKs? (permissão "instalar apps desconhecidos") */
+    @PluginMethod
+    fun podeInstalar(call: PluginCall) {
+        val pode = Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+        call.resolve(JSObject().put("pode", pode))
+    }
+
+    /** Abre a tela do Android onde o usuário libera "instalar apps desconhecidos" para o AuGPT. */
+    @PluginMethod
+    fun abrirPermissaoInstalar(call: PluginCall) {
+        val i = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        try { activity.startActivity(i) } catch (_: Throwable) {
+            activity.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+        }
+        call.resolve()
+    }
+
+    /** Abre o instalador do Android com o APK baixado (caminho relativo a getExternalFilesDir). */
+    @PluginMethod
+    fun instalarApk(call: PluginCall) {
+        val rel = call.getString("caminho") ?: return call.reject("sem caminho")
+        val f = File(context.getExternalFilesDir(null), rel)
+        if (!f.exists()) return call.reject("APK não encontrado")
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+        val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            activity.startActivity(i)
+            call.resolve()
+        } catch (t: Throwable) {
+            call.reject(t.message ?: t.toString())
+        }
+    }
+
     /* ------------------------------ segundo plano e notificações ------------------------------ */
 
     @PluginMethod

@@ -115,3 +115,9 @@ jobs:
             for a in $(gh release view ultima --json assets -q '.assets[].name' | grep -- "-${{ matrix.variante }}.apk" || true); do gh release delete-asset ultima "$a" -y || true; done
           fi
           gh release upload "$TAG" saida/*.apk --clobber
+          # manifesto que o app lê para se atualizar sozinho (um por variante)
+          APK=$(ls saida/*.apk | head -1); NOME=$(basename "$APK")
+          printf '{"versao":"%s","codigo":%s,"commit":"%s","data":"%s","variante":"%s","arquivo":"%s","url":"https://github.com/%s/releases/download/%s/%s","tamanho":%s,"sha256":"%s"}\n' \
+            "$AUGPT_VERSAO" "$AUGPT_VERSAO_CODIGO" "$GITHUB_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${{ matrix.variante }}" "$NOME" "$GITHUB_REPOSITORY" "$TAG" "$NOME" "$(stat -c %s "$APK")" "$(sha256sum "$APK" | cut -d' ' -f1)" > "saida/atualizacao-${{ matrix.variante }}.json"
+          cat "saida/atualizacao-${{ matrix.variante }}.json"
+          gh release upload "$TAG" "saida/atualizacao-${{ matrix.variante }}.json" --clobber

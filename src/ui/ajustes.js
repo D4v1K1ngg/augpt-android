@@ -16,6 +16,7 @@ import * as supertonic from '../supertonic.js';
 import * as embeddings from '../embeddings.js';
 import * as visaoClip from '../visao.js';
 import * as acoesCel from '../acoes.js';
+import { abrirAtualizacao } from './atualizacao.js';
 import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
@@ -695,10 +696,12 @@ const paginaSobre = {
         ${linha('RAM', `${(a.ramTotal / 1e9).toFixed(1)} GB`)}
         ${linha('Android', `${a.android} (API ${a.api})`)}
       </div>
+      <button class="botao" id="abrirAtualizacao" type="button">Procurar atualização</button>
       <button class="botao pequeno secundario" id="copiarDiag" type="button">${ICONES.copiar} Copiar diagnóstico</button>
       <h3>Dados</h3>
       <button class="botao pequeno perigo" id="limparConversas" type="button">Apagar todas as conversas</button>
       <p class="rodape-ajustes">Tudo roda no aparelho; só a pesquisa usa a internet. Os modelos ficam em Android/data/com.d4v1k1ngg.augpt/files/modelos.</p>`;
+    $('abrirAtualizacao').onclick = () => abrirAtualizacao({ empilhar: true });
     $('copiarDiag').onclick = async () => {
       const carregado = motor.modeloCarregado();
       const txt = `AuGPT ${a.versao} (${a.variante}) · ${a.fabricante} ${a.modelo} · ${a.soc} · ${(a.ramTotal / 1e9).toFixed(1)} GB · Android ${a.android} · i8mm ${a.i8mm} · GPU ${a.gpu} · modelo ${carregado || '-'} (${motor.backendCarregado() || '-'})`;

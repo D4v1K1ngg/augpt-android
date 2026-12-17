@@ -160,7 +160,9 @@ class AuGPTNativo : Plugin() {
                 .put("i8mm", recursos.contains("i8mm"))
                 .put("dotprod", recursos.contains("asimddp"))
                 .put("variante", BuildConfig.VARIANTE_LLAMA)
-                .put("versao", versao),
+                .put("versao", versao)
+                .put("commit", BuildConfig.COMMIT)
+                .put("codigo", try { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(context.packageName, 0)) } catch (_: Throwable) { 0L }),
         )
     }
 

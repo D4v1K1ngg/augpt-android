@@ -16,6 +16,7 @@ android {
         // versão: o CI passa o número da execução e a tag; fora do CI fica 0.3.0-dev
         versionCode((System.getenv('AUGPT_VERSAO_CODIGO') ?: '1') as int)
         versionName(System.getenv('AUGPT_VERSAO') ?: '0.3.0-dev')
+        buildConfigField "String", "COMMIT", "\"${System.getenv('GITHUB_SHA') ?: ''}\""
         buildConfigField "String", "VARIANTE_LLAMA", "\"${System.getenv('AUGPT_LLAMA_GENERICO') == '1' ? 'generico' : 'otimizado'}\""
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {

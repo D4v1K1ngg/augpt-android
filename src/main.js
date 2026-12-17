@@ -24,6 +24,7 @@ import * as anexos from './anexos.js';
 import * as acoes from './acoes.js';
 import * as bib from './biblioteca.js';
 import { abrirBiblioteca, atualizarBotaoBiblioteca, abrirMenuBiblioteca } from './ui/biblioteca.js';
+import { abrirAtualizacao, verificarAoAbrir } from './ui/atualizacao.js';
 import { Sistema, nativo as sistemaNativo, arquivoComoFile } from './sistema.js';
 
 /** A conversa aberta: { id, titulo, modelo, criada, atualizada, mensagens: [{ role, content, fontes?, info? }] } */
@@ -95,6 +96,8 @@ function atualizarPensar() {
 $('btnBiblioteca').onclick = (e) => { e.stopPropagation(); fecharMenuModo(); abrirMenuBiblioteca(); };
 document.addEventListener('click', (e) => { if (!e.target.closest('#menuBiblioteca') && !e.target.closest('#btnBiblioteca')) $('menuBiblioteca').hidden = true; });
 ouvirEvento('biblioteca', () => atualizarBotaoBiblioteca());
+$('verAtualizacao').onclick = () => { $('avisoAtualizacao').hidden = true; abrirAtualizacao(); };
+$('fecharAtualizacao').onclick = () => { $('avisoAtualizacao').hidden = true; };
 $('gavetaBiblioteca').onclick = () => { fecharGaveta(); abrirBiblioteca(); };
 
 $('btnPensar').onclick = () => {
@@ -1022,6 +1025,13 @@ window.addEventListener('beforeunload', () => calar());
   dl.retomar();
   await aparelho();
   if (!cfg.introVista) abrirPrimeirosPassos();
+  // atualização nova no GitHub? avisa numa faixa acima da caixa de texto
+  setTimeout(async () => {
+    const r = await verificarAoAbrir();
+    if (!r) return;
+    $('avisoAtualizacaoTxt').textContent = `Nova versão do AuGPT: ${r.nova.versao}`;
+    $('avisoAtualizacao').hidden = false;
+  }, 4000);
   if (sistemaNativo) {
     Sistema.addListener('compartilhado', (d) => { Sistema.compartilhadoPegar().catch(() => {}); receberCompartilhado(d); });
     Sistema.compartilhadoPegar().then(receberCompartilhado).catch(() => {});
