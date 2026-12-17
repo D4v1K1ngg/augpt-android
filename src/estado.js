@@ -12,7 +12,9 @@ const PADRAO = {
   contexto: 8192,
   lerRespostas: 'voz', // nunca | voz (quando a pergunta foi falada) | sempre
   enviarAoFalar: true,
-  velocidadeVoz: 1.05,
+  velocidadeVoz: 1.0, // multiplica a velocidade aprovada de cada voz
+  motorVoz: 'supertonic', // supertonic (a voz do AuGPT, se instalada) | android
+  vozSupertonic: 'M1',
   extras: [], // modelos adicionados por URL ou importados do celular
   gpu: true, // Gemma 4 (LiteRT-LM) tenta a GPU primeiro
   searxng: 'off', // off | termux | externo

@@ -10,6 +10,7 @@ import { aparelho, avaliar, recomendar, ROTULO_NIVEL, memoriaNecessaria } from '
 import { PROFUNDIDADE } from '../agente.js';
 import { falar } from '../voz.js';
 import * as sx from '../searxng.js';
+import * as supertonic from '../supertonic.js';
 import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
@@ -269,19 +270,59 @@ export const atualizarPainelSearxng = () => { if (painelSearxngVisivel()) desenh
 
 /* ------------------------------ voz ------------------------------ */
 
+let desligarVoz = null;
 const paginaVoz = {
   titulo: 'Voz e áudio',
-  desenhar(el) {
+  aoSair() { desligarVoz?.(); desligarVoz = null; },
+  async desenhar(el) {
+    const tem = await supertonic.instalada();
+    const inst = supertonic.progressoInstalacao();
+    let blocoSupertonic;
+    if (inst) {
+      blocoSupertonic = `<div class="dl"><div class="barra"><i id="vozBarra" style="width:${inst.total ? (inst.bytes / inst.total) * 100 : 0}%"></i></div><span class="progresso-txt" id="vozTxt">${esc(inst.texto)}</span></div>`;
+    } else if (tem) {
+      blocoSupertonic = `<div class="botoes"><span class="selo">instalada</span><button class="botao pequeno perigo" id="vozApagar" type="button">Apagar</button></div>`;
+    } else {
+      blocoSupertonic = `<button class="botao pequeno" id="vozInstalar" type="button">${ICONES.baixar} Baixar a voz do AuGPT · ${supertonic.TAMANHO_MB} MB</button>`;
+    }
     el.innerHTML = `
-      ${campo('Ler respostas em voz alta', '"Quando falo" = só se a pergunta foi por voz', segmentado('lerRespostas', [['nunca', 'Nunca'], ['voz', 'Quando falo'], ['sempre', 'Sempre']], cfg.lerRespostas))}
-      ${campo('Enviar ao terminar de falar', 'Desligado: o texto ditado fica na caixa para você revisar', chave('chEnviar', cfg.enviarAoFalar))}
-      ${campo('Velocidade da voz', `<span id="velTxt">${cfg.velocidadeVoz.toFixed(2)}×</span>`, `<input id="vel" type="range" min="0.7" max="1.6" step="0.05" value="${cfg.velocidadeVoz}">`)}
+      <div class="cartao-modelo ${tem ? 'em-uso' : ''}">
+        <div class="cab"><strong>Voz do AuGPT (Supertonic 3)</strong></div>
+        <p>A mesma voz do AuGPT desktop, gerada no próprio celular, sem internet. Mais natural que a voz do Android.</p>
+        ${blocoSupertonic}
+      </div>
+      ${campo('Qual voz usar', tem ? '' : 'Sem a voz do AuGPT baixada, usa a do Android', segmentado('motorVoz', [['supertonic', 'AuGPT'], ['android', 'Android']], cfg.motorVoz))}
+      ${tem && cfg.motorVoz === 'supertonic' ? campo('Voz', 'Masculina 2 e Feminina 2 baixam na primeira vez (~290 KB)', segmentado('vozSupertonic', Object.entries(supertonic.VOZES).map(([k, v]) => [k, v.nome]), cfg.vozSupertonic)) : ''}
+      ${campo('Velocidade', `<span id="velTxt">${cfg.velocidadeVoz.toFixed(2)}×</span> sobre a velocidade aprovada de cada voz`, `<input id="vel" type="range" min="0.8" max="1.3" step="0.05" value="${cfg.velocidadeVoz}">`)}
       <button class="botao pequeno secundario" id="testarVoz" type="button">${ICONES.falar} Ouvir um teste</button>
-      <p class="sx-nota">A voz é a do Android (Ajustes do sistema → Saída de texto para fala). A voz Supertonic do AuGPT desktop chega numa próxima versão.</p>`;
-    ligarSegmentados(el);
+      <h3>Leitura e ditado</h3>
+      ${campo('Ler respostas em voz alta', '"Quando falo" = só se a pergunta foi por voz', segmentado('lerRespostas', [['nunca', 'Nunca'], ['voz', 'Quando falo'], ['sempre', 'Sempre']], cfg.lerRespostas))}
+      ${campo('Enviar ao terminar de falar', 'Desligado: o texto ditado fica na caixa para você revisar', chave('chEnviar', cfg.enviarAoFalar))}`;
+    ligarSegmentados(el, (c) => { if (c === 'motorVoz') redesenharFolha(); });
     $('chEnviar').onchange = (e) => { cfg.enviarAoFalar = e.target.checked; salvarCfg(); };
     $('vel').oninput = (e) => { cfg.velocidadeVoz = Number(e.target.value); $('velTxt').textContent = `${cfg.velocidadeVoz.toFixed(2)}×`; salvarCfg(); };
-    $('testarVoz').onclick = () => falar('Olá! Esta é a voz que vai ler as respostas do AuGPT.', { velocidade: cfg.velocidadeVoz });
+    $('testarVoz').onclick = async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await falar('Olá, Davi! Esta é a voz que vai ler as respostas do AuGPT. Gostou?', { velocidade: cfg.velocidadeVoz }); }
+      catch (er) { aviso(er.message, 4000); }
+      b.disabled = false;
+    };
+    $('vozInstalar')?.addEventListener('click', async () => {
+      try { const p = supertonic.instalar(); redesenharFolha(); await p; aviso('Voz do AuGPT pronta'); supertonic.preCarregar().catch(() => {}); }
+      catch (er) { aviso(er.message, 5000); }
+      redesenharFolha();
+    });
+    $('vozApagar')?.addEventListener('click', async () => {
+      if (!confirm('Apagar a voz do AuGPT do celular?')) return;
+      await supertonic.apagar();
+      redesenharFolha();
+    });
+    desligarVoz?.();
+    desligarVoz = ouvirEvento('voz', () => {
+      const p = supertonic.progressoInstalacao();
+      if (p && $('vozBarra')) { $('vozBarra').style.width = `${p.total ? (p.bytes / p.total) * 100 : 0}%`; $('vozTxt').textContent = p.texto; }
+    });
   },
 };
 

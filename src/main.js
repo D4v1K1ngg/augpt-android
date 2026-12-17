@@ -339,7 +339,7 @@ async function enviar(texto) {
     if (r.fontes?.length) el.append(cartoesFontes(r.fontes));
     el.append(barraAcoes(resposta));
     rolar();
-    if (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando)) falar(final, { velocidade: cfg.velocidadeVoz });
+    if (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando)) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
   } catch (e) {
     console.error(e);
     caixa.classList.remove('cursor');

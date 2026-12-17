@@ -34,7 +34,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 
 /**
  * Peça nativa do AuGPT Android:
@@ -170,13 +173,15 @@ class AuGPTNativo : Plugin() {
         val url = call.getString("url") ?: return call.reject("url vazia")
         val arquivo = call.getString("arquivo") ?: return call.reject("arquivo vazio")
         val titulo = call.getString("titulo") ?: arquivo
-        val parcial = File(pastaModelos(), "$arquivo.parcial")
+        val pasta = call.getString("pasta") ?: "modelos" // a voz usa "voz/supertonic"
+        val parcial = File(context.getExternalFilesDir(null), "$pasta/$arquivo.parcial")
+        parcial.parentFile?.mkdirs()
         parcial.delete()
         val pedido = DownloadManager.Request(Uri.parse(url))
             .setTitle("AuGPT · $titulo")
             .setDescription("Baixando modelo")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            .setDestinationInExternalFilesDir(context, null, "modelos/$arquivo.parcial")
+            .setDestinationInExternalFilesDir(context, null, "$pasta/$arquivo.parcial")
             .setAllowedOverMetered(call.getBoolean("dadosMoveis", true) ?: true)
             .setAllowedOverRoaming(false)
         try {
@@ -282,6 +287,134 @@ class AuGPTNativo : Plugin() {
                 parcial.delete()
                 call.reject("Não foi possível copiar o arquivo: ${t.message}")
             }
+        }
+    }
+
+    /** SHA-256 de um arquivo da pasta do app (confere os downloads da voz). caminho relativo a files externos. */
+    @PluginMethod
+    fun sha256Arquivo(call: PluginCall) {
+        val rel = call.getString("caminho") ?: return call.reject("caminho vazio")
+        escopo.launch {
+            try {
+                val f = File(context.getExternalFilesDir(null), rel)
+                val md = MessageDigest.getInstance("SHA-256")
+                f.inputStream().use { ent ->
+                    val buf = ByteArray(1 shl 20)
+                    while (true) { val n = ent.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+                }
+                call.resolve(JSObject().put("sha256", md.digest().joinToString("") { "%02x".format(it) }).put("bytes", f.length()))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    /* ------------------------------ voz Supertonic ------------------------------ */
+
+    private var voz: Supertonic? = null
+    private var fala: Job? = null
+    private var falaId = ""
+    private var faixa: android.media.AudioTrack? = null
+
+    private fun pastaVoz() = File(context.getExternalFilesDir(null), "voz/supertonic")
+
+    @PluginMethod
+    fun supertonicCarregar(call: PluginCall) {
+        escopo.launch {
+            try {
+                val v = voz ?: Supertonic(pastaVoz()).also { voz = it }
+                val t0 = System.currentTimeMillis()
+                v.carregar(call.getInt("threads", 4) ?: 4)
+                call.resolve(JSObject().put("ms", System.currentTimeMillis() - t0))
+            } catch (t: Throwable) {
+                voz = null
+                call.reject("Não foi possível carregar a voz: ${t.message}")
+            }
+        }
+    }
+
+    /**
+     * Fala uma lista de trechos (cada um já em ids). Gera o próximo enquanto o anterior toca.
+     * Eventos "vozEstado": { id, estado: 'falando' | 'fim' | 'erro', trecho, erro }.
+     */
+    @PluginMethod
+    fun supertonicFalar(call: PluginCall) {
+        val trechos = call.getArray("trechos") ?: return call.reject("sem trechos")
+        val nome = call.getString("voz") ?: "M1"
+        val velocidade = (call.getDouble("velocidade") ?: 1.0).toFloat()
+        val id = call.getString("id") ?: ""
+        val lista = (0 until trechos.length()).map { i ->
+            val a = trechos.getJSONArray(i)
+            LongArray(a.length()) { a.getLong(it) }
+        }
+        pararFala()
+        call.resolve()
+        falaId = id
+        fala = escopo.launch {
+            val v = voz ?: Supertonic(pastaVoz()).also { voz = it }
+            try {
+                v.carregar(4)
+                val fila = Channel<FloatArray>(2)
+                val track = Supertonic.novoAudioTrack(v.taxaDeAmostragem)
+                faixa = track
+                val tocador = launch {
+                    track.play()
+                    for (pcm in fila) {
+                        // sem bloquear: assim o "parar" interrompe na hora
+                        var feito = 0
+                        while (feito < pcm.size && isActive) {
+                            val n = track.write(pcm, feito, pcm.size - feito, android.media.AudioTrack.WRITE_NON_BLOCKING)
+                            if (n < 0) break
+                            feito += n
+                            if (feito < pcm.size) kotlinx.coroutines.delay(15)
+                        }
+                        if (!isActive) break
+                    }
+                }
+                for ((i, ids) in lista.withIndex()) {
+                    if (!isActive) break
+                    val pcm = v.sintetizar(ids, nome, velocidade)
+                    if (i == 0) notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "falando"))
+                    if (pcm.isNotEmpty()) fila.send(pcm)
+                }
+                fila.close()
+                tocador.join()
+                // espera o que ainda está no buffer do AudioTrack terminar de tocar
+                kotlinx.coroutines.delay(350)
+                notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "fim"))
+            } catch (c: CancellationException) {
+                notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "fim"))
+            } catch (t: Throwable) {
+                notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "erro").put("erro", t.message ?: t.toString()))
+            } finally {
+                try { faixa?.stop() } catch (_: Throwable) {}
+                try { faixa?.release() } catch (_: Throwable) {}
+                faixa = null
+            }
+        }
+    }
+
+    private fun pararFala() {
+        val tinha = fala?.isActive == true
+        fala?.cancel()
+        fala = null
+        try { faixa?.pause(); faixa?.flush() } catch (_: Throwable) {}
+        if (tinha) notifyListeners("vozEstado", JSObject().put("id", falaId).put("estado", "parado"))
+    }
+
+    @PluginMethod
+    fun supertonicParar(call: PluginCall) {
+        pararFala()
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun supertonicLiberar(call: PluginCall) {
+        pararFala()
+        escopo.launch {
+            voz?.liberar()
+            voz = null
+            call.resolve()
         }
     }
 
@@ -404,6 +537,8 @@ class AuGPTNativo : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        pararFala()
+        voz?.liberar()
         liberarMotor()
         super.handleOnDestroy()
     }

@@ -5,6 +5,8 @@
 import { SpeechRecognition } from '@capacitor-community/speech-recognition';
 import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { nativo } from './motor.js';
+import { cfg } from './estado.js';
+import * as supertonic from './supertonic.js';
 
 /* ------------------------------ ditado ------------------------------ */
 
@@ -81,10 +83,22 @@ export function falavel(md) {
 
 let falando = 0; // muda a cada fala nova, para cancelar a anterior
 
-export async function falar(texto, { velocidade = 1.0 } = {}) {
+/**
+ * Fala uma resposta. Com a voz do AuGPT (Supertonic) instalada e escolhida, usa ela; senão, a voz do Android.
+ * resumo: só as primeiras frases (leitura automática depois de uma pergunta falada).
+ */
+export async function falar(texto, { velocidade = 1.0, resumo = false } = {}) {
   const minha = ++falando;
   await calar(false);
-  const limpo = falavel(texto);
+  if (cfg.motorVoz === 'supertonic' && nativo && (await supertonic.instalada())) {
+    try {
+      return await supertonic.falar(texto, { voz: cfg.vozSupertonic, velocidade, resumo });
+    } catch (e) {
+      console.warn('[voz] Supertonic falhou, usando a voz do Android', e);
+      if (minha !== falando) return;
+    }
+  }
+  const limpo = falavel(resumo ? supertonic.textoCorrido(texto, 450) : texto);
   if (!limpo) return;
   // o TTS do Android aceita até ~4000 caracteres por vez: fala em pedaços de frases
   const pedacos = [];
@@ -103,6 +117,7 @@ export async function falar(texto, { velocidade = 1.0 } = {}) {
 
 export async function calar(cancelar = true) {
   if (cancelar) falando++;
+  await supertonic.parar();
   if (nativo) await TextToSpeech.stop().catch(() => {});
   else window.speechSynthesis?.cancel();
 }
