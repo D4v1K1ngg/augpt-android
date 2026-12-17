@@ -8,6 +8,7 @@ import { ouvir, pararDeOuvir, estaOuvindo, falar, calar } from './voz.js';
 import { md, esc } from './md.js';
 import { usarSearxng, testarSearxng } from './pesquisa.js';
 import * as sx from './searxng.js';
+import { App } from '@capacitor/app';
 
 const $ = (id) => document.getElementById(id);
 const VERSAO = '0.1.0';
@@ -415,7 +416,7 @@ async function desenharAjustes() {
   }).join('');
 
   raiz.innerHTML = `
-    <h2>Ajustes</h2>
+    <div class="ajustes-topo"><button class="voltar" id="btnVoltar" type="button" aria-label="Voltar para o chat"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>Voltar</button><h2>Ajustes</h2></div>
     <h3>Modelo principal</h3>
     ${cartoes}
     <div class="url-linha"><input id="urlGguf" type="url" placeholder="Outro modelo: cole a URL de um .gguf do Hugging Face"><button class="botao pequeno secundario" id="addUrl" type="button">Adicionar</button></div>
@@ -491,6 +492,7 @@ async function desenharAjustes() {
     }
     if (b.id === 'limpar') { $('btnNova').onclick(); aviso('Conversa apagada'); }
   };
+  $('btnVoltar').onclick = fecharAjustes;
   $('chEnviar').onchange = (e) => { cfg.enviarAoFalar = e.target.checked; salvarCfg(); };
   $('chGpu').onchange = (e) => { cfg.gpu = e.target.checked; salvarCfg(); if (modeloAtual()?.motor === 'litert') garantirModelo().catch((er) => aviso(er.message)); };
   desenharPainelSearxng();
@@ -601,6 +603,16 @@ async function baixarModelo(id) {
 /* ------------------------------ início ------------------------------ */
 
 window.addEventListener('beforeunload', () => calar());
+
+// botão "voltar" do Android: fecha os Ajustes; no chat, para a fala/geração; senão minimiza o app
+if (motor.nativo) {
+  App.addListener('backButton', () => {
+    if (!$('folha').hidden) return fecharAjustes();
+    if (estaOuvindo()) return pararDeOuvir();
+    if (estado.gerando) return motor.parar();
+    App.minimizeApp();
+  });
+}
 atualizarModo();
 atualizarTopo();
 redesenhar();

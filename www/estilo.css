@@ -197,3 +197,9 @@ input[type="range"] { accent-color: var(--ouro); width: 130px; }
 .sx-botoes { display: flex; flex-wrap: wrap; gap: 6px; }
 a.botao { text-decoration: none; }
 .cab .selo { margin-left: 2px; }
+
+/* topo dos Ajustes com botão de voltar (fica preso no alto ao rolar) */
+.ajustes-topo { position: sticky; top: -6px; z-index: 2; display: flex; align-items: center; gap: 10px; background: var(--fundo2); padding: 6px 0 10px; margin: -6px 0 4px; }
+.ajustes-topo h2 { margin: 0; }
+.voltar { display: inline-flex; align-items: center; gap: 4px; padding: 7px 12px 7px 6px; border-radius: 10px; border: 1px solid var(--linha2); background: var(--painel); font-size: 14px; color: var(--ouro2); }
+.voltar svg { width: 18px; height: 18px; }

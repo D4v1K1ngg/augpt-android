@@ -7,6 +7,7 @@ import { initLlama } from 'llama-cpp-capacitor';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { FileTransfer } from '@capacitor/file-transfer';
 import { Nativo } from './nativo.js';
+import { montarPrompt } from './modelos.js';
 
 export const nativo = Capacitor.isNativePlatform();
 const PASTA = 'modelos';
@@ -112,7 +113,7 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true } =
     },
     (p) => aoProgresso?.(p / 100),
   );
-  carregado = { id: m.id, chave, motor: 'llama', backend: 'cpu' };
+  carregado = { id: m.id, chave, motor: 'llama', backend: 'cpu', formato: m.formato || 'chatml' };
 }
 
 /** Tira o bloco de raciocínio do Qwen3 (<think>…</think>) se o modelo insistir em pensar. */
@@ -178,15 +179,13 @@ async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoT
 async function gerarLlama(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken } = {}) {
   if (!ctx) throw new Error('Nenhum modelo carregado. Abra os Ajustes e baixe um modelo.');
   const params = {
-    messages: mensagens,
+    prompt: montarPrompt(carregado.formato, mensagens),
     n_predict: maxTokens,
     temperature: temperatura,
     top_p: 0.9,
     top_k: 40,
     min_p: 0.05,
     penalty_repeat: 1.05,
-    jinja: true,
-    enable_thinking: false,
     stop: ['<|im_end|>', '<end_of_turn>', '<|endoftext|>'],
   };
   let acumulado = '';

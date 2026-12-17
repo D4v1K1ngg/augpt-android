@@ -32,6 +32,7 @@ export const MODELOS = [
     nome: 'Qwen3 4B Instruct',
     desc: 'Bom em pesquisa e português. Roda no processador (llama.cpp).',
     arquivo: 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
+    formato: 'chatml',
     url: `${HF}/unsloth/Qwen3-4B-Instruct-2507-GGUF/resolve/main/Qwen3-4B-Instruct-2507-Q4_K_M.gguf`,
     gb: 2.5,
   },
@@ -40,6 +41,7 @@ export const MODELOS = [
     nome: 'Qwen3 8B',
     desc: 'Mais inteligente, cerca de 2× mais lento. Cabe na RAM do S26 Ultra.',
     arquivo: 'Qwen3-8B-Q4_K_M.gguf',
+    formato: 'chatml-sem-pensar', // Qwen3 híbrido: bloco <think> vazio desliga o raciocínio
     url: `${HF}/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf`,
     gb: 5.03,
   },
@@ -48,6 +50,7 @@ export const MODELOS = [
     nome: 'Gemma 3n E4B',
     desc: 'Modelo do Google feito para celular. Boa alternativa ao Qwen.',
     arquivo: 'gemma-3n-E4B-it-Q4_K_M.gguf',
+    formato: 'gemma',
     url: `${HF}/unsloth/gemma-3n-E4B-it-GGUF/resolve/main/gemma-3n-E4B-it-Q4_K_M.gguf`,
     gb: 4.54,
   },
@@ -56,6 +59,7 @@ export const MODELOS = [
     nome: 'LFM2 1.2B',
     desc: 'Muito rápido, para conversa rápida. Fraco como cérebro das pesquisas.',
     arquivo: 'LFM2-1.2B-Q4_K_M.gguf',
+    formato: 'chatml',
     url: `${HF}/LiquidAI/LFM2-1.2B-GGUF/resolve/main/LFM2-1.2B-Q4_K_M.gguf`,
     gb: 0.73,
   },
@@ -75,5 +79,32 @@ export function modeloDaUrl(url) {
     gb: null,
     personalizado: true,
     motor: /\.litertlm$/i.test(arquivo) ? 'litert' : 'llama',
+    formato: /gemma/i.test(arquivo) ? 'gemma' : /qwen3-(0\.6|1\.7|4|8|14|32)b(?!.*(instruct|2507))/i.test(arquivo) ? 'chatml-sem-pensar' : 'chatml',
   };
+}
+
+/**
+ * Monta o prompt no formato de conversa do modelo. Feito aqui porque a formatação do plugin
+ * (llama-cpp-capacitor 0.1.5) está quebrada no Android: o lado nativo não informa os chatTemplates.
+ */
+export function montarPrompt(formato, mensagens) {
+  if (formato === 'gemma') {
+    // o Gemma não tem papel "system": vai junto com a primeira mensagem do usuário
+    const sistema = mensagens.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+    let out = '';
+    let primeira = true;
+    for (const m of mensagens.filter((x) => x.role !== 'system')) {
+      const papel = m.role === 'assistant' ? 'model' : 'user';
+      const texto = primeira && papel === 'user' && sistema ? `${sistema}\n\n${m.content}` : m.content;
+      if (papel === 'user') primeira = false;
+      out += `<start_of_turn>${papel}\n${texto}<end_of_turn>\n`;
+    }
+    return `${out}<start_of_turn>model\n`;
+  }
+  // ChatML (Qwen3, LFM2 e a maioria dos .gguf)
+  let out = '';
+  for (const m of mensagens) out += `<|im_start|>${m.role}\n${m.content}<|im_end|>\n`;
+  out += '<|im_start|>assistant\n';
+  if (formato === 'chatml-sem-pensar') out += '<think>\n\n</think>\n\n';
+  return out;
 }
