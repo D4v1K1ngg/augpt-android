@@ -121,3 +121,18 @@ export function probabilidades(cossenos, escala = 100) {
   const s = e.reduce((a, b) => a + b, 0) || 1;
   return e.map((x) => x / s);
 }
+
+/**
+ * Texto visível na foto (OCR do ML Kit, no aparelho). Vazio se não tiver texto ou fora do app.
+ * Marcas, rótulos e botões são a pista mais forte para o modelo pequeno acertar o que é.
+ */
+export async function lerTextoDaFoto(caminho) {
+  if (!nativo || !caminho) return '';
+  try {
+    const r = await Nativo.ocrImagem({ caminho });
+    return Array.from(r.linhas || []).map((l) => String(l).trim()).filter((l) => l.length > 1).slice(0, 60).join(' | ').slice(0, 1200);
+  } catch (e) {
+    console.warn('[ocr]', e);
+    return '';
+  }
+}

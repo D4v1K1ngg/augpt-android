@@ -21,6 +21,7 @@ const PADRAO = {
   mtp: 'auto',
   detalheImagem: 1120, // tokens por imagem no Gemma 4 (280 | 560 | 1120)
   identificar: true,
+  visaoMaior: true, // fotos vão para o maior modelo de visão baixado (E4B)
   acoesCelular: true, // ações no celular com cartão de confirmação // usa o MobileCLIP (se baixado) para conferir o que está na foto
   visao: true, // carrega a parte de visão dos modelos que veem imagens // drafter MTP do Gemma 4: 'auto' | 'ligado' | 'desligado'
   testes: [], // histórico do teste de velocidade

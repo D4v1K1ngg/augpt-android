@@ -339,12 +339,18 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   // anexos: imagem → o modelo olha direto; arquivos → viram as fontes (sem web)
   if (imagens.length || documentos.length) {
     const doc = documentos.length ? await fontesDosDocumentos(documentos, pergunta, contexto, imagens.length, ui) : { bloco: '', fontes: [] };
-    if (imagens.length) ui.etapa('ver', { imagens: imagens.length });
+    let ocrs = '';
+    if (imagens.length) {
+      ui.etapa('ver', { imagens: imagens.length });
+      const lidos = await Promise.all(imagens.map((c) => visao.lerTextoDaFoto(c)));
+      ocrs = lidos.map((t, i) => (t ? `Imagem ${i + 1}: ${t}` : '')).filter(Boolean).join('\n');
+    }
     ui.etapa('escrever', { documentos: doc.fontes.length, imagens: imagens.length });
-    const sis = comResumo(imagens.length && !doc.bloco ? VISAO : DOCUMENTOS(doc.bloco, imagens.length));
+    const extraOcr = ocrs ? `\n\nTexto lido nas imagens por um leitor automático (pode ter pequenos erros; use para ler marcas, números e documentos com precisão):\n${ocrs}` : '';
+    const sis = comResumo((imagens.length && !doc.bloco ? VISAO : DOCUMENTOS(doc.bloco, imagens.length, doc.geral, doc.notas)) + extraOcr);
     const r = await conversar(
-      [{ role: 'system', content: sis }, ...hist(sis, 1500, 4, 900), { role: 'user', content: pergunta || (imagens.length ? 'Descreva a imagem.' : 'Resuma o arquivo.') }],
-      final({ maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto, imagens }),
+      [{ role: 'system', content: sis }, ...hist(sis, doc.geral ? 2600 : 1500, 4, 900), { role: 'user', content: pergunta || (imagens.length ? 'Descreva a imagem.' : 'Resuma o arquivo.') }],
+      final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
     );
     return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, uso, tipo: 'anexo' };
   }
@@ -494,8 +500,11 @@ Se a pergunta do usuário pedir mais (para que serve, se pode comer, como cuidar
 
 async function identificar(pergunta, imagens, foto, { modo, ui, comResumo, final, hist }) {
   ui.etapa('observar');
+  const ocr = await visao.lerTextoDaFoto(foto);
+  if (ocr) ui.etapa('ocr', { texto: ocr });
+  const pistaOcr = ocr ? `\n\nTEXTO LIDO NA FOTO por um leitor automático (marcas, rótulos, botões; pode ter pequenos erros): ${ocr}\nUse esse texto como pista forte: marca e palavras dos botões costumam dizer exatamente o que o objeto é.` : '';
   const o = await conversar(
-    [{ role: 'system', content: OBSERVADOR }, { role: 'user', content: pergunta || 'O que é isso?' }],
+    [{ role: 'system', content: OBSERVADOR + pistaOcr }, { role: 'user', content: pergunta || 'O que é isso?' }],
     { maxTokens: 500, temperatura: 0.2, imagens },
   );
   const j = lerJson(o.texto);
@@ -542,7 +551,7 @@ async function identificar(pergunta, imagens, foto, { modo, ui, comResumo, final
   const linhas = ordem.map((h, i) => `${i + 1}. ${h.nome}${h.nota != null ? ` — ${Math.round(h.nota * 100)}%` : ''}${h.porque ? ` (combina: ${h.porque})` : ''}`);
 
   ui.etapa('escrever', { imagens: 1 });
-  const sis = comResumo(IDENTIFICADOR(descricao, linhas, confianca));
+  const sis = comResumo(IDENTIFICADOR(descricao + (ocr ? `\nTexto visível na foto: ${ocr}` : ''), linhas, confianca));
   const r = await conversar(
     [{ role: 'system', content: sis }, ...hist(sis, 900, 2, 600), { role: 'user', content: pergunta || 'O que é isso?' }],
     final({ maxTokens: 900, temperatura: 0.3, aoToken: ui.texto, imagens }),
@@ -556,16 +565,34 @@ async function identificar(pergunta, imagens, foto, { modo, ui, comResumo, final
   };
 }
 
-const DOCUMENTOS = (bloco, imagens) => `Você é o AuGPT, assistente rodando no celular do usuário. Hoje é ${hoje()}.
+const DOCUMENTOS = (bloco, imagens, geral = false, notas = false) => `Você é o AuGPT, assistente rodando no celular do usuário. Hoje é ${hoje()}.
 Responda em português do Brasil usando os ARQUIVOS abaixo (enviados pelo usuário)${imagens ? ' e a(s) imagem(ns) que ele mandou' : ''}.
-Regras:
+${notas ? 'O arquivo era grande: abaixo estão as anotações de CADA PARTE dele, na ordem. Junte tudo numa resposta só.\n' : ''}Regras:
 - Comece DIRETO pela resposta, sem cumprimentar e sem dizer "analisei o arquivo".
-- Cite o arquivo e a página quando ajudar, no formato [1], [2] (número do arquivo).
-- Se os trechos não trazem a resposta, diga isso em uma frase; não invente.
-- Resumos: tópicos curtos com títulos (##).
+- Use SÓ o que está nos arquivos. Se não trazem a resposta, diga isso em uma frase; não invente.
+- Copie números, valores, datas e nomes exatamente como estão.
+${geral ? `- O usuário quer uma ANÁLISE COMPLETA, não uma lista curta. Organize com títulos (##):
+  ## Visão geral — o que é o documento, de quem/para quê, período ou data.
+  ## Pontos principais — tudo que importa, com os números.
+  ## O que cada item significa — explique termos, siglas e cálculos (ex.: descontos, cláusulas, fórmulas, resultados).
+  ## Pontos de atenção — algo estranho, alto, faltando, prazos, riscos, o que vale conferir.
+  ## Conclusão — em 2 ou 3 frases.
+  Pule uma seção só se ela não fizer sentido para o tipo de documento.` : '- Responda o que foi perguntado com todos os detalhes do arquivo que ajudam (números, condições, exceções); depois, se útil, uma linha com algo relacionado que chama atenção.'}
 
 ARQUIVOS:
 ${bloco}`;
+
+/** "Resume", "analisa", "do que se trata"… (pedido sobre o arquivo todo) × pergunta pontual. */
+export function pedidoGeral(pergunta) {
+  const t = sem(pergunta).trim();
+  if (!t || t.length < 4) return true;
+  return /\b(resum\w*|analis\w*|anali[sz]a|explica (o|esse|este|essa|esta|meu|minha)|o que (diz|fala|tem)|do que (se )?trata|sobre o que|principais|pontos? (principais|importantes)|revis\w*|avali\w*|corrig\w*|me fala (sobre|do|da)|destrincha|detalh\w*|interpret\w*|confer\w*|verific\w*|esta (certo|correto)|ta (certo|correto)|o que voce acha)\b/.test(t);
+}
+
+const PARTE = (nome, i, n, pergunta) => `Você está lendo a parte ${i} de ${n} do arquivo "${nome}".
+Anote em português, em tópicos curtos, TUDO desta parte que importa para: "${pergunta || 'uma análise completa do arquivo'}".
+Inclua números, valores, datas, nomes, definições, conclusões e páginas (quando aparecer "## Página N").
+Não comente que é uma parte, não cumprimente. No máximo 220 palavras.`;
 
 /**
  * Transforma os arquivos anexados em fontes: inteiros se couberem; senão, os trechos mais ligados à pergunta
@@ -575,10 +602,34 @@ async function fontesDosDocumentos(documentos, pergunta, contexto, nImagens, ui)
   // ~55% do contexto para os arquivos (cada imagem gasta uns 300 tokens)
   const orcamento = Math.max(2500, Math.floor((contexto * 0.55 - nImagens * 300) * 3.5));
   const total = documentos.reduce((n, d) => n + d.texto.length, 0);
-  ui.etapa('documentos', { nomes: documentos.map((d) => d.nome), inteiros: total <= orcamento });
+  const geral = pedidoGeral(pergunta);
+  ui.etapa('documentos', { nomes: documentos.map((d) => d.nome), inteiros: total <= orcamento, partes: total > orcamento && geral });
   let usados;
   if (total <= orcamento) {
     usados = documentos.map((d) => ({ titulo: d.nome, texto: d.texto }));
+  } else if (geral) {
+    // pedido sobre o arquivo todo: lê em partes, anota cada uma e junta (nada fica de fora)
+    const tamParte = Math.max(4000, Math.floor(contexto * 0.5 * 3.5));
+    const partes = [];
+    for (const d of documentos) {
+      for (let i = 0; i < d.texto.length; i += tamParte) partes.push({ nome: d.nome, texto: d.texto.slice(i, i + tamParte) });
+    }
+    // muito grande: junta pedaços vizinhos para caber em até 12 leituras
+    const maxPartes = 12;
+    let lista = partes;
+    if (partes.length > maxPartes) {
+      const passo = partes.length / maxPartes;
+      lista = Array.from({ length: maxPartes }, (_, k) => partes[Math.floor(k * passo)]);
+    }
+    const notasPorDoc = new Map();
+    for (let k = 0; k < lista.length; k++) {
+      const p = lista[k];
+      ui.etapa('parte', { i: k + 1, n: lista.length });
+      const r = await conversar([{ role: 'system', content: PARTE(p.nome, k + 1, lista.length, pergunta) }, { role: 'user', content: p.texto }], { maxTokens: 420, temperatura: 0.2 });
+      notasPorDoc.set(p.nome, `${notasPorDoc.get(p.nome) || ''}\n### Parte ${k + 1}\n${String(r.texto || '').trim()}`);
+    }
+    usados = documentos.map((d) => ({ titulo: d.nome, texto: (notasPorDoc.get(d.nome) || '').trim() + (partes.length > maxPartes ? '\n(arquivo muito grande: algumas partes do meio foram lidas por amostragem)' : '') }));
+    usados.notas = true;
   } else {
     const lidas = documentos.map((d) => ({
       url: `arquivo:${d.nome}`, titulo: d.nome, site: 'arquivo',
@@ -591,7 +642,7 @@ async function fontesDosDocumentos(documentos, pergunta, contexto, nImagens, ui)
   }
   const bloco = usados.map((u, i) => `[${i + 1}] ${u.titulo}\n${u.texto}`).join('\n\n');
   const fontes = usados.map((u, i) => ({ n: i + 1, url: '', titulo: u.titulo, site: 'arquivo' }));
-  return { bloco, fontes };
+  return { bloco, fontes, geral, notas: !!usados.notas };
 }
 
 /** Tira o cumprimento/"analisei as fontes" que modelos pequenos insistem em pôr no começo. */

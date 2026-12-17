@@ -370,6 +370,31 @@ class AuGPTNativo : Plugin() {
         call.resolve()
     }
 
+    /* ------------------------------ OCR (ML Kit, no aparelho) ------------------------------ */
+
+    /** Lê o texto de uma foto: { texto, linhas: [...] }. Ajuda o Gemma com marcas, rótulos e botões. */
+    @PluginMethod
+    fun ocrImagem(call: PluginCall) {
+        val caminho = call.getString("caminho")?.removePrefix("file://") ?: return call.reject("sem caminho")
+        try {
+            val img = com.google.mlkit.vision.common.InputImage.fromFilePath(context, android.net.Uri.fromFile(File(caminho)))
+            val leitor = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
+            leitor.process(img)
+                .addOnSuccessListener { r ->
+                    val linhas = com.getcapacitor.JSArray()
+                    r.textBlocks.forEach { b -> b.lines.forEach { l -> if (l.text.isNotBlank()) linhas.put(l.text) } }
+                    call.resolve(JSObject().put("texto", r.text).put("linhas", linhas))
+                    leitor.close()
+                }
+                .addOnFailureListener { e ->
+                    call.reject(e.message ?: e.toString())
+                    leitor.close()
+                }
+        } catch (t: Throwable) {
+            call.reject(t.message ?: t.toString())
+        }
+    }
+
     /* ------------------------------ MobileCLIP (identificar imagens) ------------------------------ */
 
     private var clip: Clip? = null

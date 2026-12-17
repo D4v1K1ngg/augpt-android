@@ -69,6 +69,8 @@ dependencies {
     implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2"
     // voz Supertonic 3 (mesmo motor ONNX do desktop)
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"
+    // leitura de texto em fotos (OCR) no aparelho, para ajudar o Gemma a identificar objetos e documentos
+    implementation 'com.google.mlkit:text-recognition:16.0.1'
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"

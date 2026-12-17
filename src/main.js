@@ -122,8 +122,8 @@ document.addEventListener('click', (e) => { if (!e.target.closest('#menuModo')) 
 
 /* ------------------------------ modelo ------------------------------ */
 
-async function garantirModelo() {
-  const m = modeloAtual();
+async function garantirModelo(outro = null) {
+  const m = outro || modeloAtual();
   if (!m) { abrirSeletor(); throw new Error('Escolha um modelo para começar.'); }
   if (!(await motor.baixado(m))) { abrirAjustes('modelos'); throw new Error(`O ${m.nome} ainda não foi baixado.`); }
   if (motor.modeloCarregado() === m.id) return;
@@ -400,6 +400,20 @@ function redesenhar() {
 let pendentes = []; // anexos escolhidos para a próxima mensagem
 let anexosDoEnvio = null; // os da mensagem sendo desenhada agora (ainda não está em atual.mensagens)
 
+/**
+ * Qual modelo responde uma mensagem com foto: o atual se ele vê imagens e o ajuste "melhor modelo para fotos" está
+ * desligado; senão o maior modelo de visão já baixado. null se nenhum baixado vê imagens.
+ */
+async function modeloParaFotos() {
+  const atualM = modeloAtual();
+  const baixados = [];
+  for (const x of todosModelos().filter((x) => x.visao)) if ((await motor.baixado(x)) > 0) baixados.push(x);
+  if (!baixados.length) return null;
+  if (atualM?.visao && cfg.visaoMaior === false) return atualM;
+  baixados.sort((a, b) => b.gb - a.gb); // maior primeiro (E4B antes do E2B)
+  return baixados[0];
+}
+
 /** Um modelo que vê imagens, de preferência já baixado. */
 async function modeloQueVe() {
   const lista = todosModelos().filter((x) => x.visao && x.id !== cfg.modelo);
@@ -597,12 +611,15 @@ function criarCockpit(el) {
         else { const s = paginas.get(dados.url); if (s) s.className = `etiqueta ${dados.ok ? 'ok' : 'falhou'}`; }
       }
       if (nome === 'documentos') {
-        const e = passo('documentos', dados.inteiros ? 'Lendo os arquivos inteiros' : 'Procurando nos arquivos o que responde');
+        const e = passo('documentos', dados.inteiros ? 'Lendo os arquivos inteiros' : dados.partes ? 'Arquivo grande: lendo parte por parte' : 'Procurando nos arquivos o que responde');
         dados.nomes.forEach((n) => etiqueta(e, n, 'ok'));
       }
       if (nome === 'ver') passo('ver', dados.imagens > 1 ? `Olhando ${dados.imagens} imagens` : 'Olhando a imagem');
       if (nome === 'observar') passo('observar', 'Observando a foto com atenção');
       if (nome === 'acao') passo('acao', 'Preparando a ação no celular');
+      if (nome === 'parte') passo('parte', `Lendo a parte ${dados.i} de ${dados.n}`);
+      if (nome === 'trocaVisao') passo('trocaVisao', `Usando o ${dados.nome} para a foto (vê melhor)`);
+      if (nome === 'ocr') passo('ocr', `Texto na foto: “${dados.texto.slice(0, 60)}${dados.texto.length > 60 ? '…' : ''}”`);
       if (nome === 'agenda') passo('agenda', 'Lendo a sua agenda');
       if (nome === 'hipoteses') {
         const e = passo('hipoteses', 'Possibilidades');
@@ -632,9 +649,11 @@ async function enviar(texto) {
   texto = String(texto || '').trim();
   if ((!texto && !pendentes.length) || estado.gerando) return;
   const imagensPend = pendentes.filter((a) => a.tipo === 'imagem');
-  if (imagensPend.length && !modeloAtual()?.visao) {
+  // fotos: usa o melhor modelo de visão baixado (E4B acerta bem mais que o E2B), se o ajuste estiver ligado
+  const mFotos = imagensPend.length ? await modeloParaFotos() : null;
+  if (imagensPend.length && !mFotos) {
     desenharAnexos();
-    return aviso(`O ${modeloAtual()?.nome || 'modelo'} não vê imagens. Troque para um Gemma 4 ou tire a imagem.`, 5000);
+    return aviso(`O ${modeloAtual()?.nome || 'modelo'} não vê imagens. Baixe um Gemma 4 ou tire a imagem.`, 5000);
   }
   const anexosMsg = pendentes;
   pendentes = [];
@@ -675,7 +694,8 @@ async function enviar(texto) {
   let parcial = '';
   let quadro = 0;
   try {
-    await garantirModelo();
+    if (mFotos && mFotos.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mFotos.nome });
+    await garantirModelo(mFotos);
     atual.modelo = cfg.modelo;
     const imagens = [];
     for (const a of imagensPend) imagens.push(motor.nativo ? await anexos.caminhoAbsoluto(a.caminho) : a.caminho);
@@ -714,7 +734,7 @@ async function enviar(texto) {
     registrarVelocidade(motor.modeloCarregado(), r.porSegundo);
     ultimoCorte = !!r.uso?.cortou;
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
-    const nomeModelo = modeloAtual()?.nome || '';
+    const nomeModelo = (mFotos || modeloAtual())?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
     const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}) };
     if (blocoPensa) {

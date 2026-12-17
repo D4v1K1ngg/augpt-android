@@ -526,6 +526,7 @@ const paginaImagens = {
         : `<button class="botao pequeno" id="clipInstalar" type="button">${ICONES.baixar} Baixar · ${visaoClip.TAMANHO_MB} MB</button>`;
     el.innerHTML = `
       ${campo('Ver imagens', 'Carrega a parte de visão do Gemma 4 (um pouco mais de memória e alguns segundos a mais para abrir)', chave('chVisao', cfg.visao !== false))}
+      ${campo('Melhor modelo para fotos', 'Mensagens com foto usam o maior Gemma 4 baixado (o E4B acerta bem mais que o E2B). Troca sozinho e leva alguns segundos', chave('chVisaoMaior', cfg.visaoMaior !== false))}
       ${campo('Detalhe das imagens', 'Quanto o Gemma 4 enxerga de cada foto. Máximo vê texturas e letras pequenas; Normal é mais rápido', segmentado('detalheImagem', [[280, 'Normal'], [560, 'Alto'], [1120, 'Máximo']], cfg.detalheImagem || 1120))}
       <div class="cartao-modelo ${tem && cfg.identificar !== false ? 'em-uso' : ''}">
         <div class="cab"><strong>Identificação melhorada (MobileCLIP)</strong></div>
@@ -535,6 +536,7 @@ const paginaImagens = {
       <p class="sx-nota">As fotos de referência vêm do Bing Imagens (ou do SearXNG, se ligado) e só são buscadas quando a pesquisa não está em "Só conversa".</p>`;
     ligarSegmentados(el, () => motor.descarregar().then(() => avisar('modelo')));
     $('chVisao').onchange = (e) => { cfg.visao = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
+    $('chVisaoMaior').onchange = (e) => { cfg.visaoMaior = e.target.checked; salvarCfg(); };
     $('chClip')?.addEventListener('change', async (e) => {
       cfg.identificar = e.target.checked;
       salvarCfg();

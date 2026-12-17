@@ -17,13 +17,14 @@ export const TIPOS_ARQUIVO = '.pdf,.txt,.md,.csv,.json,.html,.htm,.docx,.xml,.lo
 const LIMITE_MB = 40;
 const LIMITE_TEXTO = 400_000; // letras guardadas por arquivo (~100 mil tokens); o agente escolhe os trechos
 
-/** Abre o seletor do Android. tipo: 'imagem' | 'arquivo'. Devolve File[] (vazio se cancelar). */
+/** Abre o seletor do Android. tipo: 'camera' | 'imagem' | 'arquivo'. Devolve File[] (vazio se cancelar). */
 export function escolher(tipo) {
   return new Promise((resolve) => {
     const i = document.createElement('input');
     i.type = 'file';
-    i.multiple = true;
-    i.accept = tipo === 'imagem' ? 'image/*' : TIPOS_ARQUIVO;
+    i.multiple = tipo !== 'camera';
+    i.accept = tipo === 'imagem' || tipo === 'camera' ? 'image/*' : TIPOS_ARQUIVO;
+    if (tipo === 'camera') i.setAttribute('capture', 'environment'); // abre a câmera direto
     i.style.display = 'none';
     i.onchange = () => { resolve([...(i.files || [])]); i.remove(); };
     i.oncancel = () => { resolve([]); i.remove(); };
