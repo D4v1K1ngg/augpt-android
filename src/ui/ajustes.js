@@ -401,15 +401,27 @@ const paginaVoz = {
 
 /* ------------------------------ aparência ------------------------------ */
 
+let ouvindoSistema = false;
 export function aplicarAparencia() {
   document.documentElement.dataset.texto = cfg.tamanhoTexto;
+  const escuroSistema = window.matchMedia?.('(prefers-color-scheme: dark)');
+  const tema = cfg.tema === 'claro' || (cfg.tema === 'sistema' && escuroSistema && !escuroSistema.matches) ? 'claro' : 'escuro';
+  document.documentElement.dataset.tema = tema;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', tema === 'claro' ? '#f6f1e9' : '#0d0b08');
+  // ícones da barra de status/navegação escuros no tema claro
+  if (sistemaNativo) Sistema.barras?.({ claras: tema === 'claro' }).catch(() => {});
+  if (!ouvindoSistema && escuroSistema?.addEventListener) {
+    ouvindoSistema = true;
+    escuroSistema.addEventListener('change', () => { if (cfg.tema === 'sistema') aplicarAparencia(); });
+  }
 }
 
 const paginaAparencia = {
   titulo: 'Aparência',
   desenhar(el) {
-    el.innerHTML = `${campo('Tamanho do texto', 'Vale para as conversas', segmentado('tamanhoTexto', [['pequeno', 'Pequeno'], ['medio', 'Médio'], ['grande', 'Grande']], cfg.tamanhoTexto))}
-      <p class="sx-nota">Tema escuro dourado, o mesmo do AuGPT desktop.</p>`;
+    el.innerHTML = `${campo('Tema', 'Sistema segue o modo claro/escuro do celular', segmentado('tema', [['escuro', 'Escuro'], ['claro', 'Claro'], ['sistema', 'Sistema']], cfg.tema || 'escuro'))}
+      ${campo('Tamanho do texto', 'Vale para as conversas', segmentado('tamanhoTexto', [['pequeno', 'Pequeno'], ['medio', 'Médio'], ['grande', 'Grande']], cfg.tamanhoTexto))}
+      <p class="sx-nota">Escuro dourado (o mesmo do AuGPT desktop) ou claro, com os mesmos tons quentes.</p>`;
     ligarSegmentados(el, aplicarAparencia);
   },
 };

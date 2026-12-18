@@ -15,7 +15,7 @@ import * as dl from './downloads.js';
 import * as embeddings from './embeddings.js';
 import { aparelho, avaliar, recomendar } from './aparelho.js';
 import { todosModelos } from './estado.js';
-import { folhaAberta, voltarFolha, fecharFolha } from './ui/folha.js';
+import { folhaAberta, voltarFolha, fecharFolha, abrirFolha } from './ui/folha.js';
 import { abrirAjustes, configurarAjustes, aplicarAparencia, atualizarPainelSearxng } from './ui/ajustes.js';
 import { abrirSeletor, configurarSeletor } from './ui/seletor.js';
 import { abrirGaveta, fecharGaveta, gavetaAberta, configurarGaveta } from './ui/gaveta.js';
@@ -116,6 +116,46 @@ if (!sistemaNativo) window.__augptTeste = { receberCompartilhado: (d) => receber
 estado.enviarPedido = (pedido) => { if (estado.gerando) return aviso('Espere a resposta atual terminar'); entrada.value = ''; enviar(pedido); };
 configurarTradutor({ aoIA: (pedido) => { if (estado.gerando) return aviso('Espere a resposta atual terminar'); entrada.value = ''; enviar(pedido); } });
 window.addEventListener('augpt-abrir-conversa', (e) => abrirConversa(e.detail));
+/* navegação de baixo: Chat · Notas · Biblioteca · Explorar */
+const nav = $('navInferior');
+const marcarNav = (qual) => nav.querySelectorAll('[data-nav]').forEach((b) => b.classList.toggle('sel', b.dataset.nav === qual));
+nav.onclick = (e) => {
+  const b = e.target.closest('[data-nav]');
+  if (!b) return;
+  const q = b.dataset.nav;
+  if (q === 'chat') { if (folhaAberta()) fecharFolha(); if (gavetaAberta()) fecharGaveta(); return marcarNav('chat'); }
+  if (q === 'notas') abrirNotas();
+  if (q === 'biblioteca') abrirBiblioteca();
+  if (q === 'explorar') abrirExplorar();
+  marcarNav(q);
+};
+window.addEventListener('augpt-folha', (e) => { if (!e.detail) marcarNav('chat'); });
+// teclado aberto: esconde a navegação para sobrar espaço
+$('entrada').addEventListener('focus', () => document.body.classList.add('digitando'));
+$('entrada').addEventListener('blur', () => setTimeout(() => document.body.classList.remove('digitando'), 120));
+
+/** Explorar: as outras ferramentas do AuGPT numa grade. */
+function abrirExplorar() {
+  const itens = [
+    ['galeria', 'Galeria', 'imagem', 'b-azul', () => abrirGaleria()],
+    ['tradutor', 'Tradutor', 'onda', 'b-roxo', () => abrirTradutor()],
+    ['rotinas', 'Rotinas', 'raio', 'b-ouro', () => abrirAjustes('rotinas')],
+    ['memoria', 'Memória', 'lampada', 'b-ambar', () => abrirAjustes('memoria')],
+    ['conversas', 'Conversas', 'clipe', 'b-ciano', () => { fecharFolha(); abrirGaveta(); }],
+    ['digitalizar', 'Digitalizar', 'arquivo', 'b-verde', () => { fecharFolha(); digitalizarDocumento(); }],
+    ['reuniao', 'Gravar reunião', 'mic', 'b-rosa', () => { fecharFolha(); gravarReuniao(); }],
+    ['execucoes', 'Execuções', 'lapis', 'b-laranja', () => abrirAjustes('execucoes')],
+    ['atalhos', 'Widget e atalhos', 'app', 'b-azul', () => abrirAjustes('atalhos')],
+  ];
+  abrirFolha({
+    titulo: 'Explorar',
+    desenhar(el) {
+      el.innerHTML = `<div class="recursos explorar-grade">${itens.map(([id, nome, ic, cor]) => `<button class="recurso" data-ex="${id}" type="button"><span class="badge ${cor}">${ICONES[ic] || ''}</span><b>${nome}</b></button>`).join('')}</div>`;
+      el.onclick = (e) => { const b = e.target.closest('[data-ex]'); if (b) itens.find((x) => x[0] === b.dataset.ex)[4](); };
+    },
+  });
+}
+
 $('gavetaGaleria').onclick = () => { fecharGaveta(); abrirGaleria(); };
 $('gavetaTradutor').onclick = () => { fecharGaveta(); abrirTradutor(); };
 $('gavetaNotas').onclick = () => { fecharGaveta(); abrirNotas(); };
@@ -561,11 +601,37 @@ function blocoIdentificacao(lista) {
   return d;
 }
 
+/** Imagens da internet na resposta: uma faixa por item; tocar abre a imagem grande. */
+function blocoImagensWeb(grupos) {
+  const d = document.createElement('div');
+  d.className = 'imagens-web';
+  d.innerHTML = grupos.map((g, gi) => `<div class="img-grupo">${grupos.length > 1 ? `<p class="img-nome">${esc(g.nome)}</p>` : ''}
+    <div class="img-faixa">${g.imagens.map((x, i) => `<button class="img-web" data-g="${gi}" data-i="${i}" type="button"><img src="${esc(x.miniatura)}" alt="${esc(x.titulo || '')}" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.remove()"></button>`).join('')}</div></div>`).join('');
+  d.onclick = (e) => {
+    const b = e.target.closest('.img-web');
+    if (!b) return;
+    const x = grupos[Number(b.dataset.g)].imagens[Number(b.dataset.i)];
+    verImagem(x);
+  };
+  return d;
+}
+
+/** Visualizador de uma imagem da internet: tela cheia, com o título e o link da página. */
+function verImagem(x) {
+  const v = document.createElement('div');
+  v.className = 'visor-imagem';
+  v.innerHTML = `<img src="${esc(x.miniatura)}" alt="" referrerpolicy="no-referrer">
+    <div class="visor-rodape"><p>${esc(x.titulo || '')}</p>${x.pagina ? `<a class="botao pequeno secundario" href="${esc(x.pagina)}" target="_blank" rel="noopener">Abrir a página</a>` : ''}</div>`;
+  v.onclick = (e) => { if (!e.target.closest('a')) v.remove(); };
+  document.body.append(v);
+}
+
 function desenharResposta(m) {
   const el = document.createElement('div');
   el.className = 'msg assistente';
   el.innerHTML = `<div class="resposta">${md(m.content, m.fontes)}</div>`;
   if (m.pensamento) el.prepend(blocoPensamento(m.pensamento));
+  if (m.imagensWeb?.length) el.querySelector('.resposta').after(blocoImagensWeb(m.imagensWeb));
   if (m.identificacao?.length) el.append(blocoIdentificacao(m.identificacao));
   if (m.transcricao && m.transcricao !== m.content) el.append(blocoTranscricao(m.transcricao));
   if (m.acao) el.append(cartaoAcao(m));
@@ -1002,7 +1068,7 @@ async function enviar(texto) {
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
     const nomeModelo = (mFotos || mAudio || modeloAtual())?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
-    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
+    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.imagensWeb?.length ? { imagensWeb: r.imagensWeb } : {}), ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
     if (blocoPensa) {
       blocoPensa.classList.remove('ativo');
       blocoPensa.open = false;
@@ -1014,6 +1080,7 @@ async function enviar(texto) {
     cancelAnimationFrame(quadro);
     caixa.classList.remove('cursor');
     caixa.innerHTML = md(final, r.fontes);
+    if (r.imagensWeb?.length) caixa.after(blocoImagensWeb(r.imagensWeb, r.tipo === 'produto'));
     if (r.identificacao?.length) el.append(blocoIdentificacao(r.identificacao));
     if (r.transcricao && r.transcricao !== final) el.append(blocoTranscricao(r.transcricao));
     if (resposta.acao) el.append(cartaoAcao(resposta));
@@ -1579,10 +1646,8 @@ window.addEventListener('beforeunload', () => calar());
   atualizarModo();
   atualizarTopo();
   await conv.iniciarConversas().catch((e) => console.warn('[conversas]', e));
-  // abre a conversa mais recente se ela for de hoje; senão começa uma nova
-  const recente = conv.lista()[0];
-  if (recente && Date.now() - recente.atualizada < 6 * 3600e3) await abrirConversa(recente.id);
-  else redesenhar();
+  // sempre começa na tela inicial (as conversas ficam no menu lateral)
+  redesenhar();
   dl.retomar();
   await aparelho();
   if (!cfg.introVista) abrirPrimeirosPassos();

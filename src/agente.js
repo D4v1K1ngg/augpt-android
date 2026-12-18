@@ -9,6 +9,7 @@
  *    (embed-paginas.js), e páginas fora do assunto caem (mesma margem de 0,25 da melhor);
  *  - antes de escrever, o modelo confere se as fontes respondem; se não, uma 2ª rodada mirada no que falta.
  */
+import { cfg } from './estado.js';
 import { conversar } from './motor.js';
 import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
 import * as visao from './visao.js';
@@ -377,6 +378,11 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   }
 
   // ações no celular ("me acorda às 6", "manda pro Djeison…", "o que tenho amanhã?"): cartão para confirmar
+  // "mostra fotos da Torre Eiffel", "quero ver imagens desses setups": busca imagens na internet
+  if (!imagens.length && !documentos.length && pedidoDeImagens(pergunta)) {
+    const r = await responderImagens(pergunta, historico, ui);
+    if (r) return { ...r, uso };
+  }
   if (celular && !imagens.length && !documentos.length && acoes.provavel(pergunta)) {
     const r = await responderAcao(pergunta, historico, { ui, comResumo, final, hist, conversaAtual: conversaId }).catch((e) => {
       console.warn('[ações]', e);
@@ -461,6 +467,8 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     return { ...r, fontes: [], uso };
   }
 
+  // produto: fotos do item em paralelo com a pesquisa (como no AuGPT do PC)
+  const fotosProduto = tipo === 'produto' && cfg.imagensNasRespostas !== false ? fotosDoProduto(pergunta).catch(() => null) : null;
   const excluir = new Set();
   const consultasFeitas = [...plano.consultas];
   const minimo = Math.min(3, prof.paginas);
@@ -508,7 +516,8 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     [{ role: 'system', content: sis }, ...hist(sis, 1500, 2, 800), { role: 'user', content: pergunta }],
     final({ maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto }),
   );
-  return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo, uso };
+  const fotos = fotosProduto ? await Promise.race([fotosProduto, new Promise((ok) => setTimeout(() => ok(null), 4000))]) : null;
+  return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo, uso, ...(fotos ? { imagensWeb: [fotos] } : {}) };
 }
 
 /* ------------------------------ anexos ------------------------------ */
@@ -592,6 +601,84 @@ Isto é a TRANSCRIÇÃO automática de um áudio (pode ter pequenos erros de pal
     }
   }
   return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'audio', transcricao, ...(acao ? { acao } : {}) };
+}
+
+/* ------------------------------ imagens da internet ------------------------------ */
+
+const VERBO_IMG = /\b(bus[cq]\w*|procur\w*|pesquis\w*|mostr\w*|me (mostra|manda|envia|traz)|quero ver|queria ver|ver (as |umas? )?(fotos?|imagens?)|traga|traz|encontr\w*|ach\w*|mand\w*|envi\w*|exib\w*|como e|cara de)\b/;
+const PALAVRA_IMG = /\b(imagem|imagens|foto|fotos|fotografia|fotografias|figura|figuras|wallpapers?|papel de parede|aparencia|como (ele |ela |isso )?e visualmente)\b/;
+const CRIAR_IMG = /\b(cri[ae]\w*|ger[ae]\w*|desenh\w*|pint\w*|ilustr\w*|edit\w*)\b/;
+const DO_USUARIO_IMG = /\b(meu|minha|meus|minhas) (celular|galeria|fotos|imagens|arquivos|pasta)\b|\bque eu (tirei|fotografei)\b|\bna (minha )?galeria\b|\bno (meu )?celular\b|\banex\w*/;
+
+/** O pedido é para ver imagens da internet (e não criar, nem achar fotos do próprio celular)? */
+export function pedidoDeImagens(texto) {
+  const t = sem(texto);
+  return PALAVRA_IMG.test(t) && VERBO_IMG.test(t) && !CRIAR_IMG.test(t) && !DO_USUARIO_IMG.test(t);
+}
+
+/** Itens numerados da resposta anterior ("### 1. Simgot EM6L") para "imagens desses". */
+function itensDaResposta(texto) {
+  return [...String(texto || '').matchAll(/^(?:#{2,5}\s+)?(?:\*\*)?\d+\.\s+(?:\*\*)?([^\n*]{3,60})/gm)].map((m) => m[1].replace(/[*_`]/g, '').replace(/\s*[—–:(].*$/, '').trim()).filter(Boolean).slice(0, 6);
+}
+
+/** Palavras do nome que a foto precisa citar: as com dígito ("em6l", "5080") todas; das outras, a metade. */
+function tituloCita(titulo, nome) {
+  const t = ` ${sem(titulo).replace(/[^a-z0-9]+/g, ' ')} `;
+  const termos = sem(nome).split(/[^a-z0-9]+/).filter((x) => x.length >= 3 || /\d/.test(x));
+  if (!termos.length) return true;
+  const colado = t.replace(/ /g, '');
+  if (colado.includes(termos.join(''))) return true;
+  const tem = (x) => t.includes(` ${x} `) || (/\d/.test(x) && colado.includes(x));
+  const dig = termos.filter((x) => /\d/.test(x));
+  if (!dig.every(tem)) return false;
+  const outras = termos.filter((x) => !/\d/.test(x));
+  return !outras.length || outras.filter(tem).length >= Math.ceil(outras.length / 2);
+}
+
+/** O item de uma pergunta de produto ("O mouse atk z1 ultra é bom?" → "mouse atk z1 ultra"). */
+function assuntoDoProduto(pergunta) {
+  return sem(pergunta)
+    .replace(/\?|!|\./g, ' ')
+    .replace(/\b(o|a|os|as|um|uma|qual|quais|e|eh|bom|boa|bons|vale|a pena|pena|presta|compensa|recomenda\w*|review|analise|opiniao|o que acha|voce acha|preco|precos|quanto custa|onde comprar|melhor|melhores|ou|vs|versus|para|pra|jogar|jogos|comprar|devo|vale a pena)\b/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
+/** Até 4 fotos do produto, só as que citam o nome no título. */
+async function fotosDoProduto(pergunta) {
+  const nome = assuntoDoProduto(pergunta);
+  if (!nome || nome.split(' ').length > 7 || !/\d|[a-z]{3,}/.test(nome)) return null;
+  const achadas = (await buscarImagens(nome, 12)).filter((x) => tituloCita(x.titulo, nome.replace(/\b(mouse|fone|teclado|celular|monitor|placa|notebook|headset|cadeira)\b/g, '').trim() || nome));
+  return achadas.length ? { nome, imagens: achadas.slice(0, 4) } : null;
+}
+
+const PLANO_IMAGENS = (pergunta, itens) => `O usuário quer VER IMAGENS (fotos da internet). Diga o que buscar.
+Pedido: ${pergunta}
+${itens.length ? `Itens da última resposta do AuGPT: ${itens.join(' | ')}\n` : ''}Responda SOMENTE com JSON numa única linha, sem crases: {"itens":[{"nome":"Fusca 1975","busca":"Volkswagen Beetle 1975"}]}
+- "nome": em português, para o usuário ler. "busca": curta, em inglês se ajudar, com o assunto junto.
+- Um item para cada coisa que ele quer ver (até 4); se ele se refere à resposta anterior ("desses", "deles"), um item por item dela.`;
+
+async function responderImagens(pergunta, historico, ui) {
+  ui.etapa('imagens');
+  const anterior = [...historico].reverse().find((m) => m.role === 'assistant')?.content || '';
+  const itensAnt = /\b(desses|dessas|deles|delas|dele|dela|disso|destes|destas)\b/.test(sem(pergunta)) ? itensDaResposta(anterior) : [];
+  let itens = [];
+  try {
+    const { texto } = await conversar([{ role: 'system', content: PLANO_IMAGENS(pergunta, itensAnt) }, { role: 'user', content: pergunta }], { maxTokens: 220, temperatura: 0.2 });
+    const j = lerJson(texto);
+    itens = (Array.isArray(j?.itens) ? j.itens : []).filter((x) => x && (x.busca || x.nome)).slice(0, 4).map((x) => ({ nome: String(x.nome || x.busca).trim(), busca: String(x.busca || x.nome).trim() }));
+  } catch { /* usa a frase */ }
+  if (!itens.length) {
+    const q = sem(pergunta).replace(VERBO_IMG, ' ').replace(PALAVRA_IMG, ' ').replace(/\b(me|de|da|do|das|dos|uma?|umas?|algumas?|por favor|pra|para|o|a)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q) return null;
+    itens = [{ nome: q, busca: q }];
+  }
+  ui.etapa('buscar', { consultas: itens.map((i) => i.busca) });
+  const grupos = await Promise.all(itens.map(async (i) => ({ nome: i.nome, imagens: (await buscarImagens(i.busca, 8).catch(() => [])).slice(0, itens.length > 1 ? 6 : 9) })));
+  const imagensWeb = grupos.filter((g) => g.imagens.length);
+  const texto = imagensWeb.length
+    ? (imagensWeb.length > 1 ? 'Aqui estão as imagens:' : `Imagens de **${imagensWeb[0].nome}**:`)
+    : 'Não consegui buscar imagens agora (sem internet ou a busca falhou).';
+  return { texto, fontes: [], tipo: 'imagens', imagensWeb };
 }
 
 const TAREFAS = () => `Você lê a transcrição de uma reunião e lista as TAREFAS combinadas. Hoje é ${hoje()}.

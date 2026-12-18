@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- widget no estilo One UI: segue o modo claro/escuro do celular -->
+<resources>
+    <color name="w_fundo">#F2FCFAF7</color>
+    <color name="w_pilula">#12000000</color>
+    <color name="w_botao">#0D000000</color>
+    <color name="w_texto">#FF1C1B19</color>
+    <color name="w_texto2">#991C1B19</color>
+    <color name="w_icone">#FFB07A16</color>
+</resources>

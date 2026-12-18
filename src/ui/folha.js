@@ -27,6 +27,7 @@ export function abrirFolha(pagina) {
   pilha.push(pagina);
   $('folha').hidden = false;
   render();
+  window.dispatchEvent(new CustomEvent('augpt-folha', { detail: pagina }));
 }
 
 export function empurrar(pagina) {
@@ -43,6 +44,7 @@ export function voltarFolha() {
 export function fecharFolha() {
   while (pilha.length) pilha.pop().aoSair?.();
   $('folha').hidden = true;
+  window.dispatchEvent(new CustomEvent('augpt-folha', { detail: null }));
 }
 
 /** Redesenha a página do topo (ex.: depois de baixar um modelo), mantendo a rolagem. */
@@ -51,9 +53,10 @@ export function redesenharFolha() {
   const corpo = $('folhaCorpo');
   const y = corpo.scrollTop;
   const el = $('folhaConteudo');
-  el.innerHTML = '';
-  pilha[pilha.length - 1].desenhar(el);
+  // não limpa antes: cada página troca o conteúdo de uma vez quando termina (sem quadro vazio = sem piscar)
+  const r = pilha[pilha.length - 1].desenhar(el);
   corpo.scrollTop = y;
+  Promise.resolve(r).then(() => { corpo.scrollTop = y; }).catch(() => {});
 }
 
 export const paginaAtual = () => pilha[pilha.length - 1] || null;

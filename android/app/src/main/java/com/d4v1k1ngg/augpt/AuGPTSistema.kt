@@ -140,6 +140,19 @@ class AuGPTSistema : Plugin() {
         notifyListeners("compartilhado", r, true)
     }
 
+    /** Ícones da barra de status e de navegação escuros (tema claro) ou claros (tema escuro). */
+    @PluginMethod
+    fun barras(call: PluginCall) {
+        val claras = call.getBoolean("claras") ?: false
+        activity.runOnUiThread {
+            val c = androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+            c.isAppearanceLightStatusBars = claras
+            c.isAppearanceLightNavigationBars = claras
+            activity.window.decorView.setBackgroundColor(if (claras) 0xFFF6F1E9.toInt() else 0xFF0D0B08.toInt())
+        }
+        call.resolve()
+    }
+
     /** Tela pedida por uma notificação ao abrir o app (uma vez só). */
     @PluginMethod
     fun telaPegar(call: PluginCall) {

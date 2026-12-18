@@ -44,7 +44,7 @@ const PADROES = [
   // memória pessoal, conversas antigas e galeria
   /(^|\b)(lembr(a|e) (que|disso|dessa|desse)|guarda (que eu|isso sobre mim|sobre mim)|memoriza\w*|nao esquece (que|disso)|esquece (que|isso|o que|aquilo|essa)|o que voce (sabe|lembra) (sobre|de) mim)\b/,
   /\b(a gente (conversou|falou)|(conversamos|falamos) sobre|que (eu )?(tinha )?(gostado|gostei)|naquela conversa|voce me (disse|falou|recomendou|indicou)|ja (te )?perguntei)\b/,
-  /\b(acha|ache|procura|procure|encontra|encontre|busca|busque|cade|mostra) (a |uma |as |umas |aquela |minhas? )?fotos?\b|\bna (minha )?galeria\b/,
+  /\b(minhas? fotos?|fotos? que eu tirei|na (minha )?galeria|fotos? do (meu )?celular)\b/,
 ];
 
 /** Regra rápida: a frase parece um pedido de ação no celular? */
@@ -93,7 +93,7 @@ Responda SOMENTE com JSON, um destes formatos:
 {"acao":"esquecer","busca":"o que esquecer"}
 {"acao":"memoria"}   (o que você sabe / lembra sobre mim)
 {"acao":"buscar_conversas","busca":"o assunto procurado nas conversas antigas"}   ("o que a gente conversou sobre…", "qual era aquele … que eu tinha gostado?")
-{"acao":"buscar_foto","busca":"o que aparece na foto procurada"}   (procurar foto na galeria do celular)
+{"acao":"buscar_foto","busca":"o que aparece na foto procurada"}   (procurar uma foto TIRADA PELO USUÁRIO, na galeria do celular; fotos da internet não são ação)
 {"acao":"nenhuma"}   (quando NÃO é um pedido para fazer algo no celular)
 Regras: datas relativas ("amanhã", "sexta", "daqui 2 horas") viram datas e horas reais a partir de agora.
 "Me lembra de X às 18h" e "me avisa…" são lembrete; "todo dia 5" é mensal no dia 5; sem hora dita, use 09:00.

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="w_fundo">#EB1F1E1C</color>
+    <color name="w_pilula">#1AFFFFFF</color>
+    <color name="w_botao">#14FFFFFF</color>
+    <color name="w_texto">#FFF2F0EC</color>
+    <color name="w_texto2">#A6F2F0EC</color>
+    <color name="w_icone">#FFF2C56B</color>
+</resources>

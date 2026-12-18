@@ -43,7 +43,20 @@ const pagina = {
   async desenhar(el) {
     if (!desligar) {
       let quadro = 0;
+      let etapa = '';
       desligar = ouvirEvento('atualizacao', () => {
+        if (paginaAtual() !== pagina) return;
+        // baixando: só mexe na barra e no texto (redesenhar a página inteira a cada pedaço fazia a tela piscar)
+        const p = atualizacao.progresso();
+        const barra = document.querySelector('#folhaConteudo .dl .barra i');
+        const txt = document.querySelector('#folhaConteudo .dl .progresso-txt');
+        const agora = p ? `${p.etapa || ''}|${!!p.total}` : '';
+        if (p && barra && txt && agora === etapa) {
+          barra.style.width = `${p.total ? (p.bytes / p.total) * 100 : 0}%`;
+          txt.textContent = p.texto;
+          return;
+        }
+        etapa = agora;
         if (quadro) return;
         quadro = setTimeout(() => { quadro = 0; if (paginaAtual() === pagina) redesenharFolha(); }, 150);
       });
