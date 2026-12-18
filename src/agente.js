@@ -13,6 +13,7 @@ import { conversar } from './motor.js';
 import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
 import * as visao from './visao.js';
 import * as acoes from './acoes.js';
+import * as notas from './notas.js';
 import * as bib from './biblioteca.js';
 import * as embeddings from './embeddings.js';
 
@@ -397,6 +398,32 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     if (r) return { ...r, uso };
   }
 
+  // link na pergunta ("resuma esta página: https://…"): lê a página e responde com ela, em vez de buscar
+  const links = [...new Set((String(pergunta).match(/https?:\/\/[^\s<>"')\]]+/g) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))].slice(0, 2);
+  if (links.length && !documentos.length) {
+    const lidos = [];
+    for (const url of links) {
+      ui.etapa('ler', { url });
+      try {
+        const p = await ler({ url, site: dominio(url), titulo: url });
+        lidos.push({ nome: p.titulo || dominio(url), texto: `${url}\n${p.data ? `Publicado em ${p.data}\n` : ''}\n${p.trechos.join('\n\n')}`, url });
+      } catch (e) {
+        console.warn('[agente] não abriu o link', url, e);
+      }
+    }
+    if (lidos.length) {
+      const doc = await fontesDosDocumentos(lidos, pergunta, contexto, imagens.length, ui);
+      doc.fontes = doc.fontes.map((f, i) => ({ ...f, url: lidos[i]?.url || f.url, site: dominio(lidos[i]?.url || '') || f.site }));
+      ui.etapa('escrever', { documentos: lidos.length });
+      const sis = comResumo(DOCUMENTOS(doc.bloco, imagens.length, doc.geral, doc.notas));
+      const r = await conversar(
+        [{ role: 'system', content: sis }, ...hist(sis, doc.geral ? 2600 : 1500, 4, 900), { role: 'user', content: pergunta }],
+        final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
+      );
+      return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, uso, tipo: 'link' };
+    }
+  }
+
   // anexos: imagem → o modelo olha direto; arquivos → viram as fontes (sem web)
   if (imagens.length || documentos.length) {
     const doc = documentos.length ? await fontesDosDocumentos(documentos, pergunta, contexto, imagens.length, ui) : { bloco: '', fontes: [] };
@@ -641,6 +668,27 @@ async function responderAcao(pergunta, historico, { ui, comResumo, final, hist }
     const sis = comResumo(AGENDA(acoes.eventosComoTexto(eventos), periodo));
     const r = await conversar([{ role: 'system', content: sis }, ...hist(sis, 600, 2, 400), { role: 'user', content: pergunta }], final({ maxTokens: 600, temperatura: 0.3, aoToken: ui.texto }));
     return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'agenda' };
+  }
+  if (p.leitura === 'pendencias') {
+    const l = await notas.pendentes();
+    const resto = (await notas.lista()).filter((n) => !n.feito && !l.includes(n)).slice(0, 8);
+    const texto = !l.length && !resto.length
+      ? 'Você não tem notas nem lembretes pendentes. Diga "anota que…" ou "me lembra de…" para criar.'
+      : `${l.length ? `**Pendentes (${l.length})**\n${notas.emMarkdown(l)}` : 'Nada pendente com horário.'}${resto.length ? `\n\n**Outras notas recentes**\n${notas.emMarkdown(resto)}` : ''}`;
+    return { texto, fontes: [], tipo: 'notas', acao: { tipo: 'abrirNotas' } };
+  }
+  if (p.leitura === 'buscar_nota') {
+    ui.etapa('notas');
+    const achadas = await notas.buscar(p.busca || pergunta);
+    const texto = achadas.length ? `Achei nas suas notas:\n${notas.emMarkdown(achadas)}` : `Não achei nada sobre “${p.busca}” nas suas notas.`;
+    return { texto, fontes: [], tipo: 'notas', acao: { tipo: 'abrirNotas' } };
+  }
+  // nota e lembrete: salva na hora (o cartão mostra "Desfazer")
+  if (p.auto) {
+    const r = await acoes.executar(p.nativo);
+    p.estado = 'feito';
+    p.notaId = r.nota;
+    return { texto: p.tipo === 'nota' ? 'Anotado.' : 'Pronto, vou te lembrar.', fontes: [], tipo: 'acao', acao: p };
   }
   if (p.leitura === 'contato') {
     const contatos = await acoes.buscarContatos(p.nome);

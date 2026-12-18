@@ -6,6 +6,7 @@
  */
 import { registerPlugin, Capacitor } from '@capacitor/core';
 import { conversar } from './motor.js';
+import * as notas from './notas.js';
 
 export const Celular = registerPlugin('AuGPTCelular');
 const nativo = Capacitor.isNativePlatform();
@@ -25,6 +26,11 @@ const PADROES = [
   /\b(me leva|navega(r)?|rota|como (eu )?chego|ir ate|trajeto|caminho) (pra|para|ate|ao|a|o|no|na|em)\b/,
   /\b(toca(r)?|bota(r)?|coloca(r)?|poe|ouvir) (uma )?(musica|som|playlist|album|a musica|o album|.* no spotify)\b/,
   /\b(abre|abrir|abra|inicia(r)?) (o |a )?(app |aplicativo )?[a-z0-9]/,
+  // notas e lembretes do AuGPT
+  /\b(anota\w*|anote|toma nota|tome nota|faz uma nota|cria(r)? (uma )?nota|salva(r)? (uma |como |numa )?nota|guarda(r)? (que|isso|essa)|adiciona(r)? (na|a) lista)\b/,
+  /\b(pendente|pendentes|pendencias?|minhas notas|meus lembretes|o que (eu )?anotei|o que (eu )?tenho (pra|para) fazer|lista de (compras|tarefas))\b/,
+  /\b(todo dia|toda (segunda|terca|quarta|quinta|sexta|semana)|todo (sabado|domingo|mes)|todos os dias)\b.*\b(lembr\w*|avis\w*)\b/,
+  /\b(me avis\w*|me cobr\w*)\b/,
 ];
 
 /** Regra rápida: a frase parece um pedido de ação no celular? */
@@ -49,7 +55,10 @@ Responda SOMENTE com JSON, um destes formatos:
 {"acao":"alarme","hora":6,"minuto":30,"rotulo":"texto curto ou vazio","dias":[]}            (dias: 1=domingo … 7=sábado, vazio = só uma vez)
 {"acao":"timer","segundos":600,"rotulo":""}
 {"acao":"evento","titulo":"...","data":"AAAA-MM-DD","hora":"HH:MM ou vazio se o dia todo","duracao_min":60,"local":""}
-{"acao":"lembrete","texto":"do que lembrar","data":"AAAA-MM-DD","hora":"HH:MM"}
+{"acao":"lembrete","texto":"do que lembrar, curto","data":"AAAA-MM-DD","hora":"HH:MM","repetir":"nao, diario, semanal, mensal ou anual","categoria":"..."}
+{"acao":"nota","texto":"o que anotar, bem escrito e completo","categoria":"..."}
+{"acao":"pendencias"}   (o usuário quer ver o que tem pendente, suas notas, lembretes ou listas)
+{"acao":"buscar_nota","busca":"o assunto procurado nas notas"}   ("o que eu anotei sobre X?")
 {"acao":"mensagem","para":"nome do contato como o usuário falou","texto":"a mensagem, escrita como o usuário mandaria","app":"whatsapp ou sms"}
 {"acao":"ligar","para":"nome ou número"}
 {"acao":"contato","nome":"nome procurado"}
@@ -59,7 +68,9 @@ Responda SOMENTE com JSON, um destes formatos:
 {"acao":"abrir","app":"nome do app"}
 {"acao":"nenhuma"}   (quando NÃO é um pedido para fazer algo no celular)
 Regras: datas relativas ("amanhã", "sexta", "daqui 2 horas") viram datas e horas reais a partir de agora.
-"Me lembra de X às 18h" é lembrete. Mensagem: escreva o texto em primeira pessoa, como o usuário mandaria, sem inventar nada.
+"Me lembra de X às 18h" e "me avisa…" são lembrete; "todo dia 5" é mensal no dia 5; sem hora dita, use 09:00.
+"Anota que…", "guarda que…", "adiciona na lista…" são nota.
+categoria: uma de Tarefas, Compras, Trabalho, Estudos, Casa, Ideias, Saúde, Finanças, Pessoal, Outros. Mensagem: escreva o texto em primeira pessoa, como o usuário mandaria, sem inventar nada.
 App padrão de mensagem: whatsapp.`;
 
 function lerJson(t) {
@@ -71,7 +82,7 @@ function lerJson(t) {
 /** Pede ao modelo os campos da ação. Devolve null se não for ação. */
 export async function extrair(texto, historico = []) {
   const contexto = historico.filter((m) => m.role === 'user' || m.role === 'assistant').slice(-2).map((m) => ({ role: m.role, content: String(m.content).slice(0, 300) }));
-  const r = await conversar([{ role: 'system', content: EXTRATOR() }, ...contexto, { role: 'user', content: texto }], { maxTokens: 220, temperatura: 0.1 });
+  const r = await conversar([{ role: 'system', content: EXTRATOR() }, ...contexto, { role: 'user', content: texto }], { maxTokens: 320, temperatura: 0.1 });
   const j = lerJson(r.texto);
   if (!j || !j.acao || j.acao === 'nenhuma') return null;
   return j;
@@ -145,8 +156,24 @@ export async function preparar(j) {
     const txt = s >= 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s >= 60 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ''}` : `${s} s`;
     return { tipo: 'timer', icone: 'timer', titulo: `Timer de ${txt}`, linhas: [j.rotulo ? `“${j.rotulo}”` : ''].filter(Boolean), nativo: { tipo: 'timer', segundos: s, rotulo: j.rotulo || '' } };
   }
-  if (a === 'evento' || a === 'lembrete') {
+  if (a === 'lembrete' || a === 'nota') {
     const lembrete = a === 'lembrete';
+    const texto = String(j.texto || j.titulo || '').trim();
+    if (!texto) return null;
+    const repetir = notas.REPETIR[j.repetir] ? j.repetir : 'nao';
+    const quando = lembrete ? dataHora(j.data, j.hora || '09:00') : null;
+    if (quando && repetir === 'nao' && quando.getTime() < Date.now() - 60e3) quando.setDate(quando.getDate() + 1);
+    return {
+      tipo: lembrete ? 'lembrete' : 'nota', icone: lembrete ? 'alarme' : 'nota', auto: true,
+      titulo: lembrete ? `Lembrete: ${notas.tituloDe(texto)}` : 'Nota salva',
+      linhas: [lembrete ? `⏰ ${notas.quandoTexto(quando.getTime(), repetir)}` : `“${texto}”`, j.categoria ? `Categoria: ${j.categoria}` : ''].filter(Boolean),
+      nativo: { tipo: lembrete ? 'lembrete' : 'nota', texto, categoria: j.categoria || (lembrete ? 'Tarefas' : 'Outros'), ...(lembrete ? { lembrete: { quando: quando.getTime(), repetir } } : {}) },
+    };
+  }
+  if (a === 'pendencias') return { leitura: 'pendencias' };
+  if (a === 'buscar_nota') return { leitura: 'buscar_nota', busca: j.busca || '' };
+  if (a === 'evento') {
+    const lembrete = false;
     const temHora = !!String(j.hora || '').match(/\d/);
     const ini = dataHora(j.data, j.hora);
     const fim = new Date(ini.getTime() + (Number(j.duracao_min) || (lembrete ? 15 : 60)) * 60e3);
@@ -204,6 +231,11 @@ export async function preparar(j) {
 
 export async function executar(nativoParams) {
   if (!nativoParams) throw new Error('Nada para fazer.');
+  // notas e lembretes são do próprio AuGPT (não abrem outro app)
+  if (nativoParams.tipo === 'nota' || nativoParams.tipo === 'lembrete') {
+    const n = await notas.salvar({ texto: nativoParams.texto, categoria: nativoParams.categoria, lembrete: nativoParams.lembrete || null, origem: 'chat' });
+    return { ok: true, nota: n.id };
+  }
   if (!nativo) return { ok: true, demo: true };
   const r = await Celular.executar(nativoParams);
   if (!r.ok) throw new Error('Nenhum app deste celular conseguiu fazer isso.');

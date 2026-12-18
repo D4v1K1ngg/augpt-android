@@ -39,6 +39,7 @@ class AuGPTSistema : Plugin() {
 
     override fun load() {
         criarCanais(context)
+        Lembretes.criarCanais(context)
         activity?.intent?.let { receber(it) }
     }
 
@@ -87,7 +88,25 @@ class AuGPTSistema : Plugin() {
 
     private var pendente: JSObject? = null
 
+    private var telaPendente: String? = null
+
     private fun receber(intent: Intent) {
+        // notificação de lembrete / resumo do dia: abrir a tela de notas
+        intent.getStringExtra("augptAbrir")?.let { tela ->
+            intent.removeExtra("augptAbrir")
+            telaPendente = tela
+            notifyListeners("abrirTela", JSObject().put("tela", tela), true)
+        }
+        // texto selecionado em outro app → "Perguntar ao AuGPT"
+        if (intent.action == Intent.ACTION_PROCESS_TEXT) {
+            val t = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString() ?: ""
+            intent.action = null
+            if (t.isBlank()) return
+            val r = JSObject().put("texto", t).put("selecao", true)
+            pendente = r
+            notifyListeners("compartilhado", r, true)
+            return
+        }
         val acao = intent.action
         if (acao != Intent.ACTION_SEND && acao != Intent.ACTION_SEND_MULTIPLE) return
         val r = JSObject()
@@ -113,6 +132,70 @@ class AuGPTSistema : Plugin() {
         if (r.length() == 0) return
         pendente = r
         notifyListeners("compartilhado", r, true)
+    }
+
+    /** Tela pedida por uma notificação ao abrir o app (uma vez só). */
+    @PluginMethod
+    fun telaPegar(call: PluginCall) {
+        val t = telaPendente
+        telaPendente = null
+        call.resolve(JSObject().put("tela", t ?: ""))
+    }
+
+    /* ------------------------------ lembretes ------------------------------ */
+
+    @PluginMethod
+    fun lembreteSalvar(call: PluginCall) {
+        val id = call.getString("id") ?: return call.reject("sem id")
+        val quando = call.data.optLong("quando", 0L)
+        if (quando <= 0) return call.reject("sem horário")
+        val item = org.json.JSONObject()
+            .put("id", id)
+            .put("titulo", call.getString("titulo") ?: "Lembrete")
+            .put("texto", call.getString("texto") ?: "")
+            .put("quando", quando)
+            .put("repetir", call.getString("repetir") ?: "nao")
+            .put("tipo", call.getString("tipo") ?: "lembrete")
+        Lembretes.salvar(context, item)
+        call.resolve(JSObject().put("quando", Lembretes.item(context, id)?.optLong("quando") ?: quando).put("exato", Lembretes.podeExato(context)))
+    }
+
+    @PluginMethod
+    fun lembreteRemover(call: PluginCall) {
+        Lembretes.remover(context, call.getString("id") ?: "")
+        call.resolve()
+    }
+
+    /** Os lembretes agendados (com o próximo horário) e os marcados como "Feito" pela notificação. */
+    @PluginMethod
+    fun lembretesEstado(call: PluginCall) {
+        val itens = JSArray()
+        Lembretes.lista(context).forEach { itens.put(JSObject(it.toString())) }
+        call.resolve(JSObject().put("itens", itens).put("feitos", JSArray(Lembretes.tirarFeitos(context).toString())).put("exato", Lembretes.podeExato(context)))
+    }
+
+    @PluginMethod
+    fun pendenciasResumo(call: PluginCall) {
+        Lembretes.guardarPendencias(context, call.getArray("textos") ?: JSArray())
+        call.resolve()
+    }
+
+    /** Teste: mostra o Resumo do dia agora. */
+    @PluginMethod
+    fun resumoAgora(call: PluginCall) {
+        val tmp = org.json.JSONObject().put("id", "resumo-teste").put("titulo", "Resumo do dia").put("tipo", "resumo").put("repetir", "nao").put("quando", System.currentTimeMillis() + 2000)
+        Lembretes.salvar(context, tmp)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun pedirAlarmesExatos(call: PluginCall) {
+        if (Build.VERSION.SDK_INT >= 31 && !Lembretes.podeExato(context)) {
+            try {
+                activity.startActivity(Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${context.packageName}")))
+            } catch (_: Throwable) {}
+        }
+        call.resolve(JSObject().put("exato", Lembretes.podeExato(context)))
     }
 
     /** O que outro app mandou para o AuGPT (uma vez só). */

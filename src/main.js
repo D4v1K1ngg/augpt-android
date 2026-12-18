@@ -25,6 +25,9 @@ import { Capacitor } from '@capacitor/core';
 import { Nativo } from './nativo.js';
 import * as acoes from './acoes.js';
 import * as registro from './registro.js';
+import * as notasMod from './notas.js';
+import { abrirNotas } from './ui/notas.js';
+import { abrirRecebido } from './ui/recebido.js';
 import { aparelho as infoAparelho } from './aparelho.js';
 import * as bib from './biblioteca.js';
 import { abrirBiblioteca, atualizarBotaoBiblioteca, abrirMenuBiblioteca } from './ui/biblioteca.js';
@@ -103,6 +106,8 @@ ouvirEvento('biblioteca', () => atualizarBotaoBiblioteca());
 $('verAtualizacao').onclick = () => { $('avisoAtualizacao').hidden = true; abrirAtualizacao(); };
 $('fecharAtualizacao').onclick = () => { $('avisoAtualizacao').hidden = true; };
 $('gavetaBiblioteca').onclick = () => { fecharGaveta(); abrirBiblioteca(); };
+if (!sistemaNativo) window.__augptTeste = { receberCompartilhado: (d) => receberCompartilhado(d) };
+$('gavetaNotas').onclick = () => { fecharGaveta(); abrirNotas(); };
 
 $('btnPensar').onclick = () => {
   cfg.pensar = !cfg.pensar;
@@ -241,7 +246,7 @@ const RECURSOS_INICIO = [
   ['voz', 'Conversa por voz', 'Fale e ouça a resposta', 'onda', 'b-roxo'],
   ['biblioteca', 'Biblioteca', 'Seu conhecimento offline', 'livro', 'b-laranja'],
   ['celular', 'No celular', 'Alarmes, agenda, mensagens', 'app', 'b-ciano'],
-  ['think', 'Think', 'Raciocinar antes de responder', 'lampada', 'b-ambar'],
+  ['notas', 'Notas', 'Anotações e lembretes', 'lapis', 'b-ambar'],
 ];
 
 function usarRecurso(id) {
@@ -257,7 +262,7 @@ function usarRecurso(id) {
   if (id === 'voz') return modoVoz.abrir();
   if (id === 'biblioteca') return abrirBiblioteca();
   if (id === 'celular') return foco('Me lembra de ', 'Ex.: me acorda às 6h, marca reunião amanhã às 10h…');
-  if (id === 'think') return $('btnPensar').click();
+  if (id === 'notas') return abrirNotas();
 }
 
 function desenharUsuario(texto, indice) {
@@ -342,6 +347,7 @@ const ICONE_ACAO = {
   mapa: '<svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
   musica: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   app: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
+  nota: '<svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h6"/></svg>',
 };
 
 /** Cartão da ação: mostra o que vai ser feito; só faz depois do "Confirmar". */
@@ -367,6 +373,28 @@ function cartaoAcao(m) {
     return d;
   }
 
+  if (a.tipo === 'abrirNotas') {
+    d.innerHTML = '<div class="botoes"><button class="botao pequeno secundario" type="button">Abrir notas</button></div>';
+    d.querySelector('button').onclick = () => abrirNotas();
+    return d;
+  }
+  // nota e lembrete: já salvos; dá para desfazer ou abrir
+  if ((a.tipo === 'nota' || a.tipo === 'lembrete') && a.estado !== 'cancelado') {
+    d.innerHTML = `<div class="acao-cab"><span class="acao-ic">${ICONE_ACAO[a.icone] || ICONE_ACAO.nota}</span><b>${esc(a.titulo)}</b></div>
+      ${a.linhas.map((l) => `<p class="acao-linha">${esc(l)}</p>`).join('')}
+      <div class="botoes"><button class="botao pequeno secundario" data-n="abrir" type="button">Abrir notas</button>
+      <button class="botao pequeno secundario" data-n="desfazer" type="button">Desfazer</button></div>`;
+    d.onclick = async (e) => {
+      const b = e.target.closest('[data-n]');
+      if (!b) return;
+      if (b.dataset.n === 'abrir') return abrirNotas();
+      if (a.notaId) await notasMod.apagar(a.notaId).catch(() => {});
+      a.estado = 'cancelado';
+      salvar();
+      d.replaceWith(cartaoAcao(m));
+    };
+    return d;
+  }
   const feito = a.estado === 'feito';
   const cancelado = a.estado === 'cancelado';
   const escolhas = a.escolhas || [];
@@ -1105,14 +1133,7 @@ async function compartilharResposta(m) {
 }
 
 /** Recebeu algo de outro app ("Compartilhar → AuGPT"): texto vai para a caixa, arquivos viram anexos. */
-async function receberCompartilhado(d) {
-  if (!d || (!d.texto && !d.arquivos?.length)) return;
-  if (folhaAberta()) fecharFolha();
-  if (d.texto) {
-    const t = d.texto.trim();
-    entrada.value = entrada.value ? `${entrada.value}\n${t}` : (/^https?:\/\/\S+$/.test(t) ? `Resuma esta página: ${t}` : t);
-    ajustarAltura();
-  }
+async function anexarRecebidos(d) {
   for (const a of d.arquivos || []) {
     try {
       const f = await arquivoComoFile(a.caminho, a.nome, a.mime);
@@ -1122,8 +1143,30 @@ async function receberCompartilhado(d) {
     }
   }
   desenharAnexos();
-  aviso('Recebido de outro app: confira e envie');
-  entrada.focus();
+}
+
+/** Algo chegou de outro app (compartilhar ou texto selecionado): abre a folha com o que fazer. */
+async function receberCompartilhado(d) {
+  if (!d || (!d.texto && !d.arquivos?.length)) return;
+  if (folhaAberta()) fecharFolha();
+  abrirRecebido(d, {
+    // "Perguntar": coloca na caixa para o usuário escrever o pedido
+    perguntar: async (texto) => {
+      const t = String(texto || '').trim();
+      if (t) entrada.value = entrada.value ? `${entrada.value}\n${t}` : t;
+      ajustarAltura();
+      await anexarRecebidos(d);
+      entrada.focus();
+    },
+    // uma das ações prontas: monta o pedido e envia
+    enviar: async (pedido) => {
+      if (estado.gerando) return aviso('Espere a resposta atual terminar');
+      await anexarRecebidos(d);
+      entrada.value = '';
+      ajustarAltura();
+      enviar(pedido);
+    },
+  });
 }
 
 /* ------------------------------ área de transferência ------------------------------ */
@@ -1290,7 +1333,7 @@ if (motor.nativo) {
 
 // ao voltar para o app (ex.: vindo do Termux): confere o SearXNG e atualiza o painel
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') verificarAreaTransferencia();
+  if (document.visibilityState === 'visible') { verificarAreaTransferencia(); notasMod.sincronizar().catch(() => {}); }
   if (document.visibilityState !== 'visible' || cfg.searxng === 'off') return;
   prepararSearxng({ iniciarSeParado: false }).then(atualizarPainelSearxng);
 });
@@ -1319,6 +1362,10 @@ window.addEventListener('beforeunload', () => calar());
   }, 4000);
   if (sistemaNativo) {
     Sistema.addListener('compartilhado', (d) => { Sistema.compartilhadoPegar().catch(() => {}); receberCompartilhado(d); });
+    // notificação de lembrete / resumo do dia → tela de notas
+    Sistema.addListener('abrirTela', (d) => { Sistema.telaPegar().catch(() => {}); if (d?.tela === 'notas') abrirNotas(); });
+    Sistema.telaPegar().then((d) => { if (d?.tela === 'notas') abrirNotas(); }).catch(() => {});
+    notasMod.sincronizar().catch(() => {});
     Sistema.compartilhadoPegar().then(receberCompartilhado).catch(() => {});
     verificarAreaTransferencia();
   }

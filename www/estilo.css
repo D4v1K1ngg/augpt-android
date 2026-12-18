@@ -599,7 +599,7 @@ div.fonte .site svg { width: 12px; height: 12px; vertical-align: -2px; }
 .item-secao .ic { width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center; flex: none;
   background: linear-gradient(145deg, rgba(245, 212, 138, .22), rgba(226, 150, 50, .1)); color: var(--ouro2); box-shadow: inset 0 1px 0 rgba(255, 240, 210, .12); }
 .item-secao .ic svg { width: 19px; height: 19px; }
-.folha-corpo { background: linear-gradient(180deg, rgba(30, 25, 18, .98), rgba(16, 13, 10, .98)) !important; }
+.folha-corpo { background: linear-gradient(180deg, #1e1912, #100d0a) !important; }
 .folha-topo { background: linear-gradient(180deg, rgba(30, 25, 18, 1), rgba(30, 25, 18, .92)); backdrop-filter: blur(10px); }
 .recurso { padding: 12px 12px 12px; min-height: 0; }
 .recurso b { margin-top: 6px; font-size: 14.5px; }
@@ -617,3 +617,27 @@ div.fonte .site svg { width: 12px; height: 12px; vertical-align: -2px; }
 .menu-secoes .item-secao:nth-child(8n+8) .ic { background: linear-gradient(145deg, #ffe08a, #e0a11b); color: #3a2205; }
 .menu-secoes .item-secao .ic { box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 4px 12px -5px rgba(0,0,0,.7); }
 .menu-secoes .item-secao .ic svg { stroke-width: 2; }
+
+/* Notas e lembretes */
+.notas-busca { margin-bottom: 10px; }
+.notas-busca input { width: 100%; }
+.notas-abas { margin-bottom: 10px; }
+.nova-nota { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 12px; }
+.nova-nota svg { width: 17px; height: 17px; }
+.lista-notas { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
+.nota { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 16px; background: linear-gradient(160deg, rgba(40, 33, 23, .85), rgba(22, 19, 14, .85)); border: 1px solid rgba(255, 230, 190, .08); }
+.nota-check { flex: none; width: 24px; height: 24px; border-radius: 8px; border: 1.5px solid rgba(226, 171, 71, .6); background: transparent; color: var(--olho); font-weight: 700; display: grid; place-items: center; margin-top: 1px; }
+.nota.feita .nota-check { background: var(--ouro); border-color: var(--ouro); }
+.nota.feita .nota-corpo p { text-decoration: line-through; opacity: .55; }
+.nota-corpo { flex: 1; min-width: 0; }
+.nota-corpo p { margin: 0 0 6px; white-space: pre-wrap; word-break: break-word; font-size: 14.5px; line-height: 1.4; }
+.nota-corpo small { display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px; color: var(--mudo); }
+.nota-cat { padding: 1px 8px; border-radius: 999px; background: rgba(226, 171, 71, .12); color: var(--ouro2); }
+.nota-quando.atrasado { color: var(--vermelho); }
+#nTexto { width: 100%; margin-bottom: 12px; resize: vertical; }
+input[type="time"].seletor-campo, input[type="datetime-local"].seletor-campo { color-scheme: dark; }
+
+/* Recebido de outro app */
+.recebido-previa { display: flex; gap: 12px; align-items: flex-start; padding: 12px; border-radius: 16px; background: rgba(255, 230, 190, .04); border: 1px solid rgba(255, 230, 190, .08); margin-bottom: 14px; }
+.recebido-previa p { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--texto); word-break: break-word; max-height: 7.2em; overflow: hidden; }
+.recebido-previa .badge { flex: none; }

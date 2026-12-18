@@ -291,7 +291,11 @@ async function demo(mensagens, aoToken, opcoes = {}) {
   if (/TRANSCRITOR/.test(sistema)) return { texto: 'Oi, tudo bem? Passando para lembrar da reunião amanhã às nove horas, no escritório.', tokens: 20, porSegundo: 30 };
   if (/AÇÕES no celular/.test(sistema)) {
     const t = ultima.toLowerCase();
-    const j = /acorda|alarme/.test(t) ? { acao: 'alarme', hora: 6, minuto: 30, rotulo: '', dias: [2, 3, 4, 5, 6] }
+    const amanha = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+    const j = /anota|guarda que/.test(t) ? { acao: 'nota', texto: 'Comprar um filtro de linha para o escritório', categoria: 'Compras' }
+      : /me lembra|me avisa/.test(t) ? { acao: 'lembrete', texto: 'Verificar o inversor solar', data: amanha, hora: '09:00', repetir: /todo/.test(t) ? 'mensal' : 'nao', categoria: 'Casa' }
+      : /pendente|anotei sobre/.test(t) ? (/anotei sobre/.test(t) ? { acao: 'buscar_nota', busca: 'filtro de linha' } : { acao: 'pendencias' })
+      : /acorda|alarme/.test(t) ? { acao: 'alarme', hora: 6, minuto: 30, rotulo: '', dias: [2, 3, 4, 5, 6] }
       : /manda|mensagem/.test(t) ? { acao: 'mensagem', para: 'Djeison', texto: 'Chego às 19h!', app: 'whatsapp' }
         : /tenho/.test(t) ? { acao: 'agenda', de: new Date().toISOString().slice(0, 10), ate: new Date().toISOString().slice(0, 10) }
           : /numero|número/.test(t) ? { acao: 'contato', nome: 'João' } : { acao: 'nenhuma' };
