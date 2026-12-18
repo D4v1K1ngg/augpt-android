@@ -131,9 +131,16 @@ export async function buscar(pergunta, k = 6) {
 export async function sincronizar() {
   if (!nativo) return;
   await carregar();
+  // notas feitas na janelinha rápida (widget/atalho) sem abrir o app
+  const rap = await Sistema.notasRapidas().catch(() => null);
+  for (const x of rap?.notas || []) {
+    if (!String(x.texto || '').trim()) continue;
+    const n = { id: novoId(), texto: String(x.texto).trim(), categoria: 'Outros', criada: x.em || Date.now(), atualizada: x.em || Date.now(), feito: false, lembrete: null, origem: 'rapida' };
+    notas.push(n);
+  }
   const r = await Sistema.lembretesEstado().catch(() => null);
-  if (!r) return;
-  let mudou = false;
+  if (!r) { if (rap?.notas?.length) await gravar(); return; }
+  let mudou = !!rap?.notas?.length;
   for (const f of r.feitos || []) {
     const n = notas.find((x) => x.id === f.id);
     if (!n) continue;

@@ -4,4 +4,11 @@
     <string name="title_activity_main">AuGPT</string>
     <string name="package_name">com.d4v1k1ngg.augpt</string>
     <string name="custom_url_scheme">com.d4v1k1ngg.augpt</string>
+    <string name="widget_descricao">Pergunte, fale, anote e veja os próximos lembretes</string>
+    <string name="at_perguntar">Perguntar</string>
+    <string name="at_ditar">Falar</string>
+    <string name="at_nota">Nova nota</string>
+    <string name="at_foto">Foto</string>
+    <string name="rapida_nome">AuGPT Rápido</string>
+    <string name="tile_nome">AuGPT</string>
 </resources>

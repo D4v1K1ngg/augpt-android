@@ -1145,6 +1145,28 @@ async function anexarRecebidos(d) {
   desenharAnexos();
 }
 
+/** Widget, atalhos do ícone, janelinha rápida e notificações pedem uma tela ao abrir o app. */
+let telaEmAndamento = false;
+async function abrirTelaPedida(d) {
+  const tela = d?.tela;
+  if (!tela || telaEmAndamento) return;
+  telaEmAndamento = true;
+  try {
+    if (folhaAberta()) fecharFolha();
+    if (gavetaAberta()) fecharGaveta();
+    if (tela === 'notas') abrirNotas();
+    else if (tela === 'nova') { novaConversa(); entrada.focus(); }
+    else if (tela === 'ditar') { if (!estado.gerando) $('btnMic').click(); }
+    else if (tela === 'foto') $('menuAnexo').querySelector('[data-anexo="camera"]')?.click();
+    else if (tela === 'perguntar' && d.texto) {
+      if (estado.gerando) { entrada.value = d.texto; ajustarAltura(); aviso('Espere a resposta atual terminar e envie'); }
+      else { novaConversa(); await enviar(d.texto); }
+    }
+  } finally {
+    telaEmAndamento = false;
+  }
+}
+
 /** Algo chegou de outro app (compartilhar ou texto selecionado): abre a folha com o que fazer. */
 async function receberCompartilhado(d) {
   if (!d || (!d.texto && !d.arquivos?.length)) return;
@@ -1363,8 +1385,8 @@ window.addEventListener('beforeunload', () => calar());
   if (sistemaNativo) {
     Sistema.addListener('compartilhado', (d) => { Sistema.compartilhadoPegar().catch(() => {}); receberCompartilhado(d); });
     // notificação de lembrete / resumo do dia → tela de notas
-    Sistema.addListener('abrirTela', (d) => { Sistema.telaPegar().catch(() => {}); if (d?.tela === 'notas') abrirNotas(); });
-    Sistema.telaPegar().then((d) => { if (d?.tela === 'notas') abrirNotas(); }).catch(() => {});
+    Sistema.addListener('abrirTela', (d) => { Sistema.telaPegar().catch(() => {}); abrirTelaPedida(d); });
+    Sistema.telaPegar().then(abrirTelaPedida).catch(() => {});
     notasMod.sincronizar().catch(() => {});
     Sistema.compartilhadoPegar().then(receberCompartilhado).catch(() => {});
     verificarAreaTransferencia();

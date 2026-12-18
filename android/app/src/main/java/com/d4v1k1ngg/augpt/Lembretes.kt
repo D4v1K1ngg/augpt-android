@@ -58,12 +58,14 @@ object Lembretes {
         itens.add(item)
         gravar(ctx, itens)
         agendar(ctx, item)
+        WidgetAuGPT.atualizar(ctx)
     }
 
     fun remover(ctx: Context, id: String) {
         gravar(ctx, lista(ctx).filter { it.optString("id") != id })
         alarmes(ctx).cancel(pendente(ctx, id))
         NotificationManagerCompat.from(ctx).cancel(id.hashCode())
+        WidgetAuGPT.atualizar(ctx)
     }
 
     fun item(ctx: Context, id: String) = lista(ctx).firstOrNull { it.optString("id") == id }

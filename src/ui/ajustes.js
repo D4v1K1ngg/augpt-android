@@ -58,6 +58,7 @@ const SECOES = [
   ['pesquisa', 'Pesquisa', 'Profundidade e SearXNG', ICONES.lupa],
   ['imagens', 'Imagens', 'Detalhe e identificação de fotos', ICONES.imagem],
   ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app || ICONES.raio],
+  ['atalhos', 'Widget e atalhos', 'Tela inicial, botão lateral, barra de notificações', ICONES.raio || ICONES.app],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
   ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
   ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
@@ -501,6 +502,41 @@ export const paginaGeracao = {
 
 /* ------------------------------ segundo plano ------------------------------ */
 
+const paginaAtalhos = {
+  titulo: 'Widget e atalhos',
+  async desenhar(el) {
+    const rap = sistemaNativo ? await Sistema.rapidaNaLista({}).catch(() => ({ ligado: false })) : { ligado: false };
+    el.innerHTML = `
+      <p class="ajuda">Use o AuGPT sem abrir o app: a <b>janelinha rápida</b> flutua sobre o que você está fazendo, para perguntar, falar ou anotar.</p>
+      <div class="cartao-modelo"><div class="cab"><strong>Widget na tela inicial</strong></div>
+        <p>Perguntar, falar, nova nota, foto, nova conversa e os próximos lembretes.</p>
+        <button class="botao pequeno" id="atWidget" type="button">Adicionar widget</button></div>
+      <div class="cartao-modelo"><div class="cab"><strong>Barra de notificações</strong></div>
+        <p>Um bloco “AuGPT” nas configurações rápidas (puxe a barra duas vezes) que abre a janelinha.</p>
+        <button class="botao pequeno" id="atBloco" type="button">Adicionar bloco</button></div>
+      <div class="cartao-modelo"><div class="cab"><strong>Botão lateral</strong></div>
+        ${campo('“AuGPT Rápido” na lista de apps', 'Necessário para escolher o AuGPT no botão lateral', chave('chRapida', rap.ligado))}
+        <p>No Samsung: <b>Configurações → Recursos avançados → Botão lateral → Pressionar duas vezes → Abrir app → AuGPT Rápido</b>.</p></div>
+      <div class="cartao-modelo"><div class="cab"><strong>Atalhos do ícone</strong></div>
+        <p>Segure o ícone do AuGPT: Perguntar, Falar, Nova nota e Foto. Dá para arrastar cada um para a tela inicial.</p></div>
+      <div class="cartao-modelo"><div class="cab"><strong>Texto selecionado</strong></div>
+        <p>Em qualquer app, selecione um texto → ⋮ → <b>Perguntar ao AuGPT</b>.</p></div>`;
+    $('atWidget').onclick = async () => {
+      const r = sistemaNativo ? await Sistema.pedirWidget().catch(() => ({ ok: false })) : { ok: false };
+      if (!r.ok) aviso('Segure um espaço vazio da tela inicial → Widgets → AuGPT', 5000);
+    };
+    $('atBloco').onclick = async () => {
+      const r = sistemaNativo ? await Sistema.pedirBloco().catch(() => ({ ok: false })) : { ok: false };
+      aviso(r.ok ? 'Bloco adicionado ✓' : 'Puxe a barra de notificações → lápis (editar) → arraste o bloco “AuGPT”', 5000);
+    };
+    $('chRapida').onchange = async (e) => {
+      if (!sistemaNativo) return;
+      await Sistema.rapidaNaLista({ ligado: e.target.checked }).catch((er) => aviso(er.message));
+      aviso(e.target.checked ? '“AuGPT Rápido” aparece na lista de apps' : 'Removido da lista de apps');
+    };
+  },
+};
+
 const paginaSegundo = {
   titulo: 'Segundo plano',
   async desenhar(el) {
@@ -730,5 +766,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, sobre: paginaSobre, execucoes: paginaExecucoes };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, sobre: paginaSobre, execucoes: paginaExecucoes };
 export { memoriaNecessaria };

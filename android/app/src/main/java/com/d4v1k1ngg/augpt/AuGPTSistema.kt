@@ -89,13 +89,19 @@ class AuGPTSistema : Plugin() {
     private var pendente: JSObject? = null
 
     private var telaPendente: String? = null
+    private var textoPendente: String = ""
 
     private fun receber(intent: Intent) {
         // notificação de lembrete / resumo do dia: abrir a tela de notas
-        intent.getStringExtra("augptAbrir")?.let { tela ->
+        val telaAcao = if (intent.action == RapidaActivity.ACAO_FOTO) "foto" else null
+        (intent.getStringExtra("augptAbrir") ?: telaAcao)?.let { tela ->
+            val texto = intent.getStringExtra("augptTexto") ?: ""
             intent.removeExtra("augptAbrir")
+            intent.removeExtra("augptTexto")
+            if (telaAcao != null) intent.action = null
             telaPendente = tela
-            notifyListeners("abrirTela", JSObject().put("tela", tela), true)
+            textoPendente = texto
+            notifyListeners("abrirTela", JSObject().put("tela", tela).put("texto", texto), true)
         }
         // texto selecionado em outro app → "Perguntar ao AuGPT"
         if (intent.action == Intent.ACTION_PROCESS_TEXT) {
@@ -139,7 +145,52 @@ class AuGPTSistema : Plugin() {
     fun telaPegar(call: PluginCall) {
         val t = telaPendente
         telaPendente = null
-        call.resolve(JSObject().put("tela", t ?: ""))
+        call.resolve(JSObject().put("tela", t ?: "").put("texto", textoPendente))
+        textoPendente = ""
+    }
+
+    /** Notas feitas na janelinha rápida sem abrir o app (o JS importa e limpa). */
+    @PluginMethod
+    fun notasRapidas(call: PluginCall) {
+        call.resolve(JSObject().put("notas", JSArray(RapidaActivity.tirarNotasRapidas(context).toString())))
+    }
+
+    /** Mostra/esconde o "AuGPT Rápido" na lista de apps (para pôr no botão lateral). */
+    @PluginMethod
+    fun rapidaNaLista(call: PluginCall) {
+        val cn = android.content.ComponentName(context, "${context.packageName}.RapidaAtalho")
+        val pm = context.packageManager
+        call.getBoolean("ligado")?.let { ligado ->
+            pm.setComponentEnabledSetting(cn,
+                if (ligado) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                PackageManager.DONT_KILL_APP)
+        }
+        call.resolve(JSObject().put("ligado", pm.getComponentEnabledSetting(cn) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED))
+    }
+
+    /** Pede ao launcher para pôr o widget na tela inicial (Android 8+, se o launcher deixar). */
+    @PluginMethod
+    fun pedirWidget(call: PluginCall) {
+        val g = android.appwidget.AppWidgetManager.getInstance(context)
+        val ok = Build.VERSION.SDK_INT >= 26 && g.isRequestPinAppWidgetSupported &&
+            g.requestPinAppWidget(android.content.ComponentName(context, WidgetAuGPT::class.java), null, null)
+        call.resolve(JSObject().put("ok", ok))
+    }
+
+    /** Pede para pôr o bloco "AuGPT" nas configurações rápidas (Android 13+). */
+    @PluginMethod
+    fun pedirBloco(call: PluginCall) {
+        if (Build.VERSION.SDK_INT < 33) return call.resolve(JSObject().put("ok", false))
+        val sb = context.getSystemService(android.app.StatusBarManager::class.java)
+        try {
+            sb.requestAddTileService(
+                android.content.ComponentName(context, BlocoAuGPT::class.java), "AuGPT",
+                android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_notificacao),
+                context.mainExecutor,
+            ) { r -> call.resolve(JSObject().put("ok", r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED)) }
+        } catch (t: Throwable) {
+            call.resolve(JSObject().put("ok", false).put("erro", t.message))
+        }
     }
 
     /* ------------------------------ lembretes ------------------------------ */

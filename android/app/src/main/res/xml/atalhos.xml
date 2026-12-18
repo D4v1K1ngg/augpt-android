@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="perguntar" android:enabled="true" android:icon="@drawable/w_ic_enviar_claro"
+        android:shortcutShortLabel="@string/at_perguntar" android:shortcutLongLabel="@string/at_perguntar">
+        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.d4v1k1ngg.augpt" android:targetClass="com.d4v1k1ngg.augpt.RapidaActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="ditar" android:enabled="true" android:icon="@drawable/w_ic_mic"
+        android:shortcutShortLabel="@string/at_ditar" android:shortcutLongLabel="@string/at_ditar">
+        <intent android:action="com.d4v1k1ngg.augpt.DITAR" android:targetPackage="com.d4v1k1ngg.augpt" android:targetClass="com.d4v1k1ngg.augpt.RapidaActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="nota" android:enabled="true" android:icon="@drawable/w_ic_nota"
+        android:shortcutShortLabel="@string/at_nota" android:shortcutLongLabel="@string/at_nota">
+        <intent android:action="com.d4v1k1ngg.augpt.NOTA" android:targetPackage="com.d4v1k1ngg.augpt" android:targetClass="com.d4v1k1ngg.augpt.RapidaActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="foto" android:enabled="true" android:icon="@drawable/w_ic_foto"
+        android:shortcutShortLabel="@string/at_foto" android:shortcutLongLabel="@string/at_foto">
+        <intent android:action="com.d4v1k1ngg.augpt.FOTO" android:targetPackage="com.d4v1k1ngg.augpt" android:targetClass="com.d4v1k1ngg.augpt.MainActivity" />
+    </shortcut>
+</shortcuts>

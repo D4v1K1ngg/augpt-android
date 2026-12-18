@@ -49,6 +49,9 @@
                 <data android:mimeType="text/*" />
             </intent-filter>
 
+            <!-- atalhos ao segurar o ícone: Perguntar, Falar, Nova nota, Foto -->
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/atalhos" />
+
             <!-- texto selecionado em qualquer app → "Perguntar ao AuGPT" no menu de copiar/colar -->
             <intent-filter android:label="Perguntar ao AuGPT">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -57,6 +60,56 @@
             </intent-filter>
 
         </activity>
+
+        <!-- janelinha rápida (flutua sobre o app aberto) -->
+        <activity
+            android:name=".RapidaActivity"
+            android:label="@string/rapida_nome"
+            android:theme="@style/AppTheme.Rapida"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize|stateVisible"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <!-- "AuGPT Rápido" na lista de apps (desligado até o usuário ligar em Ajustes: serve para o botão lateral) -->
+        <activity-alias
+            android:name=".RapidaAtalho"
+            android:targetActivity=".RapidaActivity"
+            android:label="@string/rapida_nome"
+            android:icon="@mipmap/ic_launcher"
+            android:roundIcon="@mipmap/ic_launcher_round"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- widget da tela inicial -->
+        <receiver android:name=".WidgetAuGPT" android:exported="true" android:label="AuGPT">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_augpt" />
+        </receiver>
+
+        <!-- bloco nas configurações rápidas -->
+        <service
+            android:name=".BlocoAuGPT"
+            android:label="@string/tile_nome"
+            android:icon="@drawable/ic_notificacao"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <!-- lembretes e resumo do dia: tocam na hora, mesmo com o app fechado e depois de reiniciar -->
         <receiver android:name=".ReceptorLembrete" android:exported="false" />
