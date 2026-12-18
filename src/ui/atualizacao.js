@@ -41,8 +41,13 @@ const pagina = {
   titulo: 'Atualização',
   aoSair() { desligar?.(); desligar = null; },
   async desenhar(el) {
-    desligar?.();
-    desligar = ouvirEvento('atualizacao', () => { if (paginaAtual() === pagina) redesenharFolha(); });
+    if (!desligar) {
+      let quadro = 0;
+      desligar = ouvirEvento('atualizacao', () => {
+        if (quadro) return;
+        quadro = setTimeout(() => { quadro = 0; if (paginaAtual() === pagina) redesenharFolha(); }, 150);
+      });
+    }
     const atual = await atualizacao.instalada();
     const p = atualizacao.progresso();
     const r = ultimo;

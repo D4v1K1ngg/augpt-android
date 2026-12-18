@@ -61,7 +61,9 @@ export const estado = { gerando: false, carregando: false, perguntouFalando: fal
 /** Avisos simples entre módulos: ouvir('modelo', fn) / avisar('modelo'). */
 const ouvintes = {};
 export const ouvir = (nome, fn) => { (ouvintes[nome] ||= new Set()).add(fn); return () => ouvintes[nome].delete(fn); };
-export const avisar = (nome, dados) => ouvintes[nome]?.forEach((fn) => { try { fn(dados); } catch (e) { console.error(e); } });
+// percorre uma CÓPIA: um ouvinte que se registra de novo durante o aviso (ex.: uma página que se redesenha)
+// entraria no mesmo forEach e o laço nunca terminaria — era o que travava o botão de atualizar
+export const avisar = (nome, dados) => [...(ouvintes[nome] || [])].forEach((fn) => { try { fn(dados); } catch (e) { console.error(e); } });
 
 /** Guarda a velocidade medida (média móvel) para mostrar no seletor de modelos. */
 export function registrarVelocidade(id, porSegundo) {
