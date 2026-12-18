@@ -455,6 +455,71 @@ class AuGPTNativo : Plugin() {
         call.resolve()
     }
 
+    /* ------------------------------ áudio (converter e gravar) ------------------------------ */
+
+    /**
+     * { caminho (absoluto), pasta (relativa a filesDir), segundos } → { pedacos: [caminhos WAV 16 kHz mono], duracao }
+     */
+    @PluginMethod
+    fun audioPreparar(call: PluginCall) {
+        val entrada = File(call.getString("caminho")?.removePrefix("file://") ?: return call.reject("sem caminho"))
+        val pasta = File(context.filesDir, call.getString("pasta") ?: "anexos/audio")
+        val seg = (call.getInt("segundos", 30) ?: 30).coerceIn(5, 120)
+        escopo.launch {
+            try {
+                val (partes, duracao) = Audio.converter(entrada, pasta, seg)
+                val arr = com.getcapacitor.JSArray()
+                partes.forEach { arr.put(it.absolutePath) }
+                call.resolve(JSObject().put("pedacos", arr).put("duracao", duracao))
+            } catch (t: Throwable) {
+                call.reject("Não consegui ler o áudio: ${t.message}")
+            }
+        }
+    }
+
+    private var gravador: Audio.Gravador? = null
+    private var arquivoGravacao: File? = null
+
+    /** Começa a gravar do microfone (16 kHz mono). Eventos "gravarNivel" { nivel 0–1 } a cada 100 ms. */
+    @PluginMethod
+    fun gravarIniciar(call: PluginCall) {
+        gravador?.cancelar()
+        val f = File(context.cacheDir, "gravacao-${System.currentTimeMillis()}.wav")
+        try {
+            val g = Audio.Gravador(f) { n -> notifyListeners("gravarNivel", JSObject().put("nivel", n.toDouble())) }
+            g.iniciar()
+            gravador = g
+            arquivoGravacao = f
+            call.resolve()
+        } catch (t: Throwable) {
+            gravador = null
+            call.reject(t.message ?: t.toString())
+        }
+    }
+
+    /** Para a gravação: { caminho, duracao }. */
+    @PluginMethod
+    fun gravarParar(call: PluginCall) {
+        val g = gravador ?: return call.reject("não está gravando")
+        gravador = null
+        escopo.launch {
+            try {
+                val d = g.parar()
+                call.resolve(JSObject().put("caminho", arquivoGravacao!!.absolutePath).put("duracao", d))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    @PluginMethod
+    fun gravarCancelar(call: PluginCall) {
+        gravador?.cancelar()
+        gravador = null
+        arquivoGravacao?.delete()
+        call.resolve()
+    }
+
     /* ------------------------------ OCR (ML Kit, no aparelho) ------------------------------ */
 
     /** Lê o texto de uma foto: { texto, linhas: [...] }. Ajuda o Gemma com marcas, rótulos e botões. */
@@ -670,6 +735,7 @@ class AuGPTNativo : Plugin() {
     private var backendAtual = ""
     private var mtpAtual = ""
     private var visaoAtual = false
+    private var audioAtual = false
     private var geracao: Job? = null
 
     /** "auto" | "ligado" | "desligado" → modo do MTP (drafter de previsão de vários tokens). */
@@ -699,30 +765,33 @@ class AuGPTNativo : Plugin() {
         val tokens = call.getInt("contexto", 8192) ?: 8192
         val mtp = call.getString("mtp") ?: "auto"
         val querVisao = call.getBoolean("visao", false) ?: false
+        val querAudio = call.getBoolean("audio", false) ?: false
         // Gemma 4: quantos tokens cada imagem pode usar (70, 140, 280, 560 ou 1120); mais = enxerga mais detalhe
         val detalhe = call.getInt("detalheImagem", 0)?.takeIf { it in listOf(70, 140, 280, 560, 1120) }
-        val chave = "$caminho|$querGpu|$tokens|$mtp|$querVisao|$detalhe"
+        val chave = "$caminho|$querGpu|$tokens|$mtp|$querVisao|$detalhe|$querAudio"
         escopo.launch {
             if (motor != null && chave == chaveCarregada) {
-                call.resolve(JSObject().put("backend", backendAtual).put("mtp", mtpAtual).put("visao", visaoAtual))
+                call.resolve(JSObject().put("backend", backendAtual).put("mtp", mtpAtual).put("visao", visaoAtual).put("audio", audioAtual))
                 return@launch
             }
             liberarMotor()
             // mede leitura/geração de verdade em cada resposta (getBenchmarkInfo)
             try { ExperimentalFlags.enableBenchmark = true } catch (_: Throwable) {}
             // (backend, mtp, visão): sem conseguir com tudo, tenta tirando o MTP e depois a visão
-            data class Tentativa(val b: String, val m: String, val v: Boolean, val d: Int?)
+            data class Tentativa(val b: String, val m: String, val v: Boolean, val d: Int?, val a: Boolean)
             val tentativas = mutableListOf<Tentativa>()
             for (b in if (querGpu) listOf("gpu", "cpu") else listOf("cpu")) {
-                tentativas.add(Tentativa(b, mtp, querVisao, detalhe))
-                if (mtp != "desligado") tentativas.add(Tentativa(b, "desligado", querVisao, detalhe))
-                if (querVisao && detalhe != null) tentativas.add(Tentativa(b, "desligado", true, null))
-                if (querVisao) tentativas.add(Tentativa(b, "desligado", false, null))
+                tentativas.add(Tentativa(b, mtp, querVisao, detalhe, querAudio))
+                if (mtp != "desligado") tentativas.add(Tentativa(b, "desligado", querVisao, detalhe, querAudio))
+                if (querAudio) tentativas.add(Tentativa(b, "desligado", querVisao, detalhe, false))
+                if (querVisao && detalhe != null) tentativas.add(Tentativa(b, "desligado", true, null, false))
+                if (querVisao) tentativas.add(Tentativa(b, "desligado", false, null, false))
             }
+            var erroAudio: String? = null
             var erro: Throwable? = null
             var erroMtp: String? = null
             var erroVisao: String? = null
-            for ((b, m, v, d) in tentativas) {
+            for ((b, m, v, d, a) in tentativas) {
                 var e: Engine? = null
                 try {
                     try { ExperimentalFlags.visualTokenBudget = if (v) d else null } catch (_: Throwable) {}
@@ -735,6 +804,8 @@ class AuGPTNativo : Plugin() {
                             speculativeDecodingConfig = SpeculativeDecodingConfig(mode = modoMtp(m)),
                             visionBackend = if (v) (if (b == "gpu") Backend.GPU() else Backend.CPU()) else null,
                             maxNumImages = if (v) 4 else null,
+                            // o áudio roda no processador (como no exemplo oficial do LiteRT-LM)
+                            audioBackend = if (a) Backend.CPU() else null,
                         ),
                     )
                     e.initialize()
@@ -743,12 +814,14 @@ class AuGPTNativo : Plugin() {
                     backendAtual = b
                     mtpAtual = m
                     visaoAtual = v
+                    audioAtual = a
                     call.resolve(
-                        JSObject().put("backend", b).put("mtp", m).put("visao", v).put("detalheImagem", d ?: 0)
+                        JSObject().put("backend", b).put("mtp", m).put("visao", v).put("detalheImagem", d ?: 0).put("audio", a).put("erroAudio", erroAudio)
                             .put("erroGpu", if (b == "cpu") erro?.message else null).put("erroMtp", erroMtp).put("erroVisao", erroVisao),
                     )
                     return@launch
                 } catch (t: Throwable) {
+                    if (a) erroAudio = t.message ?: t.toString()
                     if (v) erroVisao = t.message ?: t.toString()
                     if (m != "desligado") erroMtp = t.message ?: t.toString()
                     erro = t
@@ -816,6 +889,8 @@ class AuGPTNativo : Plugin() {
         val historico = call.getArray("historico")
         val imagens = call.getArray("imagens")?.let { a -> (0 until a.length()).map { a.getString(it).removePrefix("file://") } } ?: emptyList()
         if (imagens.isNotEmpty() && !visaoAtual) return call.reject("O modelo foi carregado sem a parte de visão. Recarregue com imagens ligadas.")
+        val audios = call.getArray("audios")?.let { a -> (0 until a.length()).map { a.getString(it).removePrefix("file://") } } ?: emptyList()
+        if (audios.isNotEmpty() && !audioAtual) return call.reject("O modelo foi carregado sem a parte de áudio.")
         val iniciais = mutableListOf<Message>()
         if (historico != null) {
             for (i in 0 until historico.length()) {
@@ -838,8 +913,8 @@ class AuGPTNativo : Plugin() {
             val pensamento = StringBuilder()
             try {
                 val penalidade = repeticao?.takeIf { it > 0 && it != 1.0 }?.let { RepetitionPenaltyConfig(repetitionPenalty = it.toFloat()) }
-                val conteudo = if (imagens.isEmpty()) Contents.of(mensagem)
-                else Contents.of(imagens.map { Content.ImageFile(it) } + Content.Text(mensagem))
+                val conteudo = if (imagens.isEmpty() && audios.isEmpty()) Contents.of(mensagem)
+                else Contents.of(imagens.map { Content.ImageFile(it) } + audios.map { Content.AudioFile(it) } + Content.Text(mensagem))
                 conversa.sendMessageAsync(conteudo, repetitionPenaltyConfig = penalidade).collect { pedaco ->
                     texto.append(pedaco.toString())
                     pedaco.channels.values.forEach { pensamento.append(it) }
@@ -880,6 +955,7 @@ class AuGPTNativo : Plugin() {
         backendAtual = ""
         mtpAtual = ""
         visaoAtual = false
+        audioAtual = false
     }
 
     override fun handleOnDestroy() {

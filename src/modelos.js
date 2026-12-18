@@ -12,6 +12,7 @@ export const MODELOS = [
   {
     id: 'gemma4-e4b',
     visao: true, // entende imagens (Gemma 4 multimodal)
+    audio: true, // entende áudio (fala, sons)
     nome: 'Gemma 4 E4B',
     desc: 'O mais capaz na GPU (LiteRT-LM): lê as fontes da pesquisa bem mais rápido.',
     arquivo: 'gemma-4-E4B-it.litertlm',
@@ -22,6 +23,7 @@ export const MODELOS = [
   {
     id: 'gemma4-e2b',
     visao: true, // entende imagens (Gemma 4 multimodal)
+    audio: true, // entende áudio (fala, sons)
     nome: 'Gemma 4 E2B',
     desc: 'Versão menor do Gemma 4 na GPU. Mais rápida, um pouco menos precisa.',
     arquivo: 'gemma-4-E2B-it.litertlm',

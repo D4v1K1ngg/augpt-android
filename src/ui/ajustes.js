@@ -352,9 +352,14 @@ const paginaVoz = {
       <button class="botao pequeno secundario" id="testarVoz" type="button">${ICONES.falar} Ouvir um teste</button>
       <h3>Leitura e ditado</h3>
       ${campo('Ler respostas em voz alta', '"Quando falo" = só se a pergunta foi por voz', segmentado('lerRespostas', [['nunca', 'Nunca'], ['voz', 'Quando falo'], ['sempre', 'Sempre']], cfg.lerRespostas))}
-      ${campo('Enviar ao terminar de falar', 'Desligado: o texto ditado fica na caixa para você revisar', chave('chEnviar', cfg.enviarAoFalar))}`;
+      ${campo('Enviar ao terminar de falar', 'Desligado: o texto ditado fica na caixa para você revisar', chave('chEnviar', cfg.enviarAoFalar))}
+      ${campo('Ditado', 'Google: o texto aparece enquanto você fala (usa o reconhecedor do Android). Gemma offline: grava e o Gemma 4 transcreve, sem internet (toque no microfone de novo para terminar)', segmentado('ditado', [['android', 'Google'], ['gemma', 'Gemma offline']], cfg.ditado || 'android'))}
+      <h3>Áudios</h3>
+      ${campo('Ouvir áudios (Gemma 4)', 'Carrega a parte de áudio do Gemma 4: resumir e transcrever áudios, ditado offline. Usa um pouco mais de memória', chave('chOuvirAudio', cfg.ouvirAudio !== false))}
+      <p class="sx-nota">Modo conversa por voz: toque no ícone de ondas no topo do chat. Você fala, o AuGPT responde falando e volta a ouvir. Diga “sair” para encerrar.</p>`;
     ligarSegmentados(el, (c) => { if (c === 'motorVoz') redesenharFolha(); });
     $('chEnviar').onchange = (e) => { cfg.enviarAoFalar = e.target.checked; salvarCfg(); };
+    $('chOuvirAudio').onchange = (e) => { cfg.ouvirAudio = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
     $('vel').oninput = (e) => { cfg.velocidadeVoz = Number(e.target.value); $('velTxt').textContent = `${cfg.velocidadeVoz.toFixed(2)}×`; salvarCfg(); };
     $('testarVoz').onclick = async (e) => {
       const b = e.currentTarget;

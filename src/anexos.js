@@ -8,6 +8,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
 import { unzipSync, strFromU8 } from 'fflate';
+import { Nativo } from './nativo.js';
 
 const PASTA = 'anexos';
 const nativo = Capacitor.isNativePlatform();
@@ -23,7 +24,7 @@ export function escolher(tipo) {
     const i = document.createElement('input');
     i.type = 'file';
     i.multiple = tipo !== 'camera';
-    i.accept = tipo === 'imagem' || tipo === 'camera' ? 'image/*' : TIPOS_ARQUIVO;
+    i.accept = tipo === 'imagem' || tipo === 'camera' ? 'image/*' : tipo === 'audio' ? 'audio/*,.opus,.ogg,.m4a,.mp3,.wav,.amr' : TIPOS_ARQUIVO;
     if (tipo === 'camera') i.setAttribute('capture', 'environment'); // abre a câmera direto
     i.style.display = 'none';
     i.onchange = () => { resolve([...(i.files || [])]); i.remove(); };
@@ -37,8 +38,52 @@ const ehImagem = (f) => /^image\//.test(f.type) || /\.(jpe?g|png|webp|gif|heic|b
 
 /** Prepara um File: imagem ou arquivo de texto. */
 export async function preparar(f) {
+  if (ehAudio(f)) {
+    if (f.size > 150e6) throw new Error(`${f.name} passa de 150 MB.`);
+    return prepararAudio(f);
+  }
   if (f.size > LIMITE_MB * 1e6) throw new Error(`${f.name} passa de ${LIMITE_MB} MB.`);
   return ehImagem(f) ? prepararImagem(f) : prepararArquivo(f);
+}
+
+/* ------------------------------ áudio ------------------------------ */
+
+const ehAudio = (f) => /^audio\//.test(f.type) || /\.(mp3|m4a|aac|ogg|opus|oga|wav|flac|amr|3gp|weba)$/i.test(f.name);
+
+const duracaoTxt = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+
+/** Converte o áudio para WAV 16 kHz mono em pedaços de 30 s (o que o Gemma 4 entende melhor). */
+async function converterAudio(id, caminhoAbs) {
+  const r = await Nativo.audioPreparar({ caminho: caminhoAbs, pasta: `${PASTA}/${id}`, segundos: 30 });
+  const pedacos = Array.from(r.pedacos || []);
+  if (!pedacos.length || !(r.duracao > 0.3)) throw new Error('Áudio vazio ou curto demais.');
+  return { pedacos, duracao: r.duracao };
+}
+
+async function prepararAudio(f) {
+  if (!nativo) throw new Error('Áudio só funciona no app instalado.');
+  const id = novoId();
+  const ext = (f.name.match(/\.(\w+)$/)?.[1] || 'm4a').toLowerCase();
+  const caminho = `${PASTA}/${id}.${ext}`;
+  // grava o original (para tocar no chat) e converte
+  const dados = await new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => res(String(r.result).split(',')[1]);
+    r.onerror = () => rej(new Error('Não consegui ler o áudio.'));
+    r.readAsDataURL(f);
+  });
+  await Filesystem.writeFile({ path: caminho, data: dados, directory: Directory.Data, recursive: true });
+  const abs = await caminhoAbsoluto(caminho);
+  const { pedacos, duracao } = await converterAudio(id, abs);
+  return { tipo: 'audio', id, nome: f.name, caminho, uri: abs, pedacos, duracao, duracaoTxt: duracaoTxt(duracao) };
+}
+
+/** Gravação do microfone (WAV do nativo) como anexo. */
+export async function deGravacao(caminhoAbs, duracao) {
+  const id = novoId();
+  const { pedacos } = await converterAudio(id, caminhoAbs);
+  const uri = caminhoAbs.startsWith('file://') ? caminhoAbs : `file://${caminhoAbs}`;
+  return { tipo: 'audio', id, nome: `Gravação ${duracaoTxt(duracao)}`, caminho: '', uri, pedacos, duracao, duracaoTxt: duracaoTxt(duracao), gravacao: true };
 }
 
 /* ------------------------------ imagens ------------------------------ */
@@ -178,9 +223,14 @@ export async function lerTexto(id) {
 
 /** Apaga os arquivos de um anexo. */
 export async function apagar(a) {
+  if (a.tipo === 'audio') {
+    if (a.caminho) await Filesystem.deleteFile({ path: a.caminho, directory: Directory.Data }).catch(() => {});
+    await Filesystem.rmdir({ path: `${PASTA}/${a.id}`, directory: Directory.Data, recursive: true }).catch(() => {});
+    return;
+  }
   const p = a.tipo === 'imagem' ? a.caminho : `${PASTA}/${a.id}.txt`;
   await Filesystem.deleteFile({ path: p, directory: Directory.Data }).catch(() => {});
 }
 
-export const tamanhoLegivel = (a) => (a.paginas ? `${a.paginas} pág.` : a.letras > 1000 ? `${Math.round(a.letras / 1000)} mil letras` : `${a.letras} letras`);
+export const tamanhoLegivel = (a) => a.tipo === 'audio' ? a.duracaoTxt : (a.paginas ? `${a.paginas} pág.` : a.letras > 1000 ? `${Math.round(a.letras / 1000)} mil letras` : `${a.letras} letras`);
 export { nativo };

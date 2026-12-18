@@ -8,6 +8,17 @@
   <link rel="stylesheet" href="estilo.css">
 </head>
 <body>
+  <div id="modoVoz" class="modo-voz" hidden>
+    <button class="icone fechar-voz" id="fecharVoz" type="button" aria-label="Sair do modo voz"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <div class="voz-orbe" id="vozOrbe"><i></i></div>
+    <p class="voz-estado" id="vozEstado">Ouvindo…</p>
+    <p class="voz-texto" id="vozTexto"></p>
+    <div class="voz-botoes">
+      <button class="botao secundario" id="vozPausar" type="button">Pausar</button>
+      <button class="botao" id="vozInterromper" type="button">Interromper</button>
+    </div>
+    <p class="voz-dica">Fale normalmente. O AuGPT responde em voz e volta a ouvir.</p>
+  </div>
   <div id="app">
     <header class="topo">
       <button class="icone" id="btnGaveta" type="button" aria-label="Conversas">
@@ -19,6 +30,9 @@
           <strong>AuGPT</strong>
           <span class="linha-modelo"><span class="ponto"></span><span id="nomeModelo">sem modelo</span><svg class="seta" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></span>
         </span>
+      </button>
+      <button class="icone" id="btnModoVoz" type="button" aria-label="Conversar por voz">
+        <svg viewBox="0 0 24 24"><path d="M3 12h2M7 8v8M11 5v14M15 8v8M19 11v2"/></svg>
       </button>
       <button class="icone" id="btnNova" type="button" aria-label="Nova conversa">
         <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
@@ -33,6 +47,14 @@
 
     <footer class="compositor">
       <div id="menuModo" class="menu-modo" hidden></div>
+      <div id="barraGravacao" class="barra-gravacao" hidden>
+        <span class="gravando-ponto"></span>
+        <span id="gravTempo">0:00</span>
+        <div class="grav-nivel"><i id="gravNivel"></i></div>
+        <span id="gravModo" class="grav-modo"></span>
+        <button class="botao pequeno secundario" id="gravCancelar" type="button">Cancelar</button>
+        <button class="botao pequeno" id="gravParar" type="button">Pronto</button>
+      </div>
       <div id="avisoAtualizacao" class="aviso-faixa" hidden>
         <span id="avisoAtualizacaoTxt"></span>
         <button class="botao pequeno" id="verAtualizacao" type="button">Ver</button>
@@ -51,6 +73,8 @@
         <button type="button" data-anexo="camera"><b>Tirar foto</b><small>Abre a câmera · só modelos que veem imagens</small></button>
         <button type="button" data-anexo="imagem"><b>Imagem da galeria</b><small>Até 4 por mensagem</small></button>
         <button type="button" data-anexo="arquivo"><b>Arquivo</b><small>PDF, Word (.docx), texto, CSV… · todos os modelos</small></button>
+        <button type="button" data-anexo="gravar"><b>Gravar áudio</b><small>Fale, grave uma reunião ou um som · o Gemma 4 ouve</small></button>
+        <button type="button" data-anexo="audio"><b>Arquivo de áudio</b><small>Áudio do WhatsApp, MP3, gravação… · resume ou transcreve</small></button>
         <button type="button" data-anexo="colar"><b>Colar o que copiei</b><small>Texto ou imagem da área de transferência</small></button>
       </div>
       <div id="anexosBarra" class="anexos-barra" hidden></div>

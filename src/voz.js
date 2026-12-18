@@ -56,6 +56,14 @@ export async function ouvir({ aoParcial, aoFim, aoErro }) {
   }
 }
 
+/** Pede a permissão do microfone (a mesma do ditado). */
+export async function pedirMicrofone() {
+  if (!nativo) return false;
+  let perm = await SpeechRecognition.checkPermissions();
+  if (perm.speechRecognition !== 'granted') perm = await SpeechRecognition.requestPermissions();
+  return perm.speechRecognition === 'granted';
+}
+
 export async function pararDeOuvir() {
   if (nativo) await SpeechRecognition.stop().catch(() => {});
   ouvindo = false;

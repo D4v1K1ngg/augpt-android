@@ -460,3 +460,29 @@ div.fonte .site svg { width: 12px; height: 12px; vertical-align: -2px; }
 #atuBaixar svg { width: 18px; height: 18px; }
 #atuConferir { margin: 10px 0; }
 #fecharAtualizacao { padding: 6px 12px; }
+/* áudio */
+.audio-msg { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--linha); border-radius: 14px; background: var(--painel2); font-size: 13px; color: var(--mudo); min-width: 230px; }
+.audio-msg svg { width: 16px; height: 16px; color: var(--ouro2); vertical-align: -3px; margin-right: 6px; }
+.audio-msg audio { width: 100%; height: 34px; }
+.chip-arquivo svg { width: 15px; height: 15px; }
+.barra-gravacao { display: flex; align-items: center; gap: 8px; padding: 8px 10px; margin: 2px 0 6px; border: 1px solid rgba(220, 80, 70, .45); border-radius: 12px; background: rgba(220, 80, 70, .07); font-size: 13.5px; }
+.barra-gravacao[hidden] { display: none; }
+.gravando-ponto { width: 10px; height: 10px; border-radius: 50%; background: #e0574a; animation: pulsar 1s infinite; flex-shrink: 0; }
+.grav-nivel { flex: 1; height: 6px; border-radius: 3px; background: var(--painel2); overflow: hidden; min-width: 30px; }
+.grav-nivel i { display: block; height: 100%; width: 0; background: #e0574a; transition: width .1s; }
+.grav-modo { color: var(--mudo); font-size: 12px; }
+.transcricao .botao { margin-top: 8px; }
+/* modo voz */
+.modo-voz { position: fixed; inset: 0; z-index: 80; background: radial-gradient(circle at 50% 38%, #2a2116, #0d0b09 70%); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 24px; text-align: center; }
+.modo-voz[hidden] { display: none; }
+.fechar-voz { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: 14px; }
+.voz-orbe { --nivel: 0; width: 170px; height: 170px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #fff1c9, #e2ab47 45%, #8a5a17 100%); box-shadow: 0 0 calc(30px + var(--nivel) * 90px) rgba(226, 171, 71, calc(.25 + var(--nivel) * .5)); transform: scale(calc(1 + var(--nivel) * .12)); transition: transform .12s, box-shadow .12s; position: relative; }
+.voz-orbe i { position: absolute; inset: 38% 30% auto; height: 22%; display: flex; justify-content: space-between; }
+.voz-orbe i::before, .voz-orbe i::after { content: ''; width: 18%; height: 100%; border-radius: 40%; background: #2b1d0a; }
+.modo-voz[data-estado="pensando"] .voz-orbe { animation: respira 1.2s infinite; }
+.modo-voz[data-estado="falando"] .voz-orbe { animation: falarOrbe .5s infinite alternate; }
+@keyframes falarOrbe { to { transform: scale(1.07); } }
+.voz-estado { font-size: 22px; font-weight: 600; margin: 18px 0 0; }
+.voz-texto { color: var(--mudo); min-height: 3em; max-width: 340px; font-size: 15px; margin: 0; }
+.voz-botoes { display: flex; gap: 10px; margin-top: 12px; }
+.voz-dica { color: var(--mudo); font-size: 12.5px; position: absolute; bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0; padding: 0 24px; }

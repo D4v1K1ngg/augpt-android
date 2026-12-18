@@ -289,7 +289,7 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [] } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [] } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
   const comResumo = (sis) => {
     let t = sis;
@@ -318,6 +318,12 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     return h;
   };
   const tipo = tipoDoPedido(pergunta);
+
+  // áudio anexado (gravação, áudio do WhatsApp, música…): o Gemma 4 ouve direto
+  if (audios.length) {
+    const r = await responderAudio(pergunta, audios, { ui, comResumo, final, hist, contexto, imagens });
+    return { ...r, uso };
+  }
 
   // ações no celular ("me acorda às 6", "manda pro Djeison…", "o que tenho amanhã?"): cartão para confirmar
   if (celular && !imagens.length && !documentos.length && acoes.provavel(pergunta)) {
@@ -434,6 +440,78 @@ const VISAO = `Você é o AuGPT, assistente rodando no celular do usuário. Hoje
 Responda em português do Brasil, direto, sem se apresentar. O usuário mandou imagem(ns).
 Antes de concluir, olhe com atenção: cores, formas, texturas, tamanho em relação ao que está em volta, e qualquer texto (leia com cuidado).
 Se não der para ver algo com certeza, diga. Não invente detalhes que não estão na imagem.`;
+
+/* ------------------------------ áudio ------------------------------ */
+
+const TRANSCRITOR = `TRANSCRITOR: transcreva EXATAMENTE o que é falado neste áudio, no idioma original, com pontuação.
+Sem comentários, sem resumo, sem traduzir. Se tiver mais de uma pessoa, comece cada fala com "—".
+Se não houver fala (só música, ruído ou silêncio), escreva entre colchetes o que se ouve, ex.: [música instrumental].`;
+
+const AUDIO_DIRETO = `Você é o AuGPT, rodando no celular do usuário. Hoje é ${hoje()}.
+O usuário mandou um ÁUDIO. Ouça com atenção e responda em português do Brasil, direto, sem se apresentar.
+Se ele não pediu nada específico, diga em 1–2 frases do que se trata e depois o conteúdo principal.
+Se for fala, entenda o que a pessoa disse (nomes, números, horários). Se for música ou som, descreva o que ouve.
+Não invente o que não dá para ouvir.`;
+
+/** "transcreve", "o que ele disse palavra por palavra"… */
+const querTranscricao = (p) => /\b(transcrev\w*|transcri\w*|palavra por palavra|escreve o que (ele|ela|eles|foi) (disse|falou|dito)|passa pra texto|em texto)\b/.test(sem(p));
+
+/**
+ * Áudio curto (até ~30 s, um pedaço): vai direto para o modelo junto com a pergunta.
+ * Longo: transcreve pedaço por pedaço e responde a partir da transcrição (como um documento).
+ */
+async function responderAudio(pergunta, audios, { ui, comResumo, final, hist, contexto, imagens }) {
+  const pedacos = audios.flatMap((a) => a.pedacos.map((p, i) => ({ caminho: p, nome: a.nome, i, total: a.pedacos.length })));
+  const duracao = audios.reduce((n, a) => n + (a.duracao || 0), 0);
+  ui.etapa('ouvir', { nomes: audios.map((a) => `${a.nome} · ${a.duracaoTxt || ''}`), duracao });
+
+  if (pedacos.length === 1 && !querTranscricao(pergunta)) {
+    ui.etapa('escrever', { imagens: imagens.length, documentos: 1 });
+    const sis = comResumo(AUDIO_DIRETO);
+    const r = await conversar(
+      [{ role: 'system', content: sis }, ...hist(sis, 1200, 3, 600), { role: 'user', content: pergunta || 'O que tem neste áudio?' }],
+      final({ maxTokens: 1200, temperatura: 0.3, aoToken: ui.texto, audios: [pedacos[0].caminho], imagens }),
+    );
+    return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'audio' };
+  }
+
+  // transcrição por pedaços de 30 s
+  const linhas = [];
+  for (let k = 0; k < pedacos.length; k++) {
+    const p = pedacos[k];
+    ui.etapa('transcrever', { i: k + 1, n: pedacos.length });
+    const r = await conversar([{ role: 'system', content: TRANSCRITOR }, { role: 'user', content: 'Transcreva este trecho.' }], { maxTokens: 450, temperatura: 0, audios: [p.caminho] });
+    const ini = p.i * 30;
+    const marca = `[${Math.floor(ini / 60)}:${String(ini % 60).padStart(2, '0')}]`;
+    linhas.push(`${audios.length > 1 && p.i === 0 ? `### ${p.nome}\n` : ''}${marca} ${String(r.texto || '').trim()}`);
+  }
+  const transcricao = linhas.join('\n');
+  if (querTranscricao(pergunta) && !/resum|analis|o que|quem|quando|qual/.test(sem(pergunta))) {
+    ui.texto(transcricao);
+    return { texto: transcricao, fontes: [], tipo: 'audio', transcricao };
+  }
+  // responde a partir da transcrição (como um documento)
+  const doc = { nome: audios.map((a) => a.nome).join(', '), texto: transcricao };
+  const geral = pedidoGeral(pergunta);
+  ui.etapa('escrever', { documentos: 1 });
+  const sis = comResumo(`${DOCUMENTOS(`[1] Transcrição de ${doc.nome} (${Math.round(duracao)} s)\n${doc.texto.slice(0, Math.floor(contexto * 0.55 * 3.5))}`, 0, geral)}
+Isto é a TRANSCRIÇÃO automática de um áudio (pode ter pequenos erros de palavras). Quando citar, use o tempo [m:ss].`);
+  const r = await conversar(
+    [{ role: 'system', content: sis }, ...hist(sis, geral ? 2200 : 1400, 3, 600), { role: 'user', content: pergunta || 'Do que se trata este áudio? Resuma.' }],
+    final({ maxTokens: geral ? 2200 : 1400, temperatura: 0.35, aoToken: ui.texto }),
+  );
+  return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'audio', transcricao };
+}
+
+/** Só transcreve (para o ditado offline com o Gemma). */
+export async function transcrever(caminhos) {
+  const partes = [];
+  for (const c of caminhos) {
+    const r = await conversar([{ role: 'system', content: TRANSCRITOR }, { role: 'user', content: 'Transcreva este trecho.' }], { maxTokens: 450, temperatura: 0, audios: [c] });
+    partes.push(String(r.texto || '').trim().replace(/^\[[^\]]*\]$/, ''));
+  }
+  return partes.join(' ').replace(/\s+/g, ' ').trim();
+}
 
 /* ------------------------------ Biblioteca (conhecimento offline) ------------------------------ */
 

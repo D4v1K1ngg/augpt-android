@@ -5,8 +5,8 @@
 import { App } from '@capacitor/app';
 import { $, cfg, salvarCfg, estado, modeloAtual, acharModelo, aviso, ICONES, ouvir as ouvirEvento, avisar, registrarVelocidade, geracaoDe } from './estado.js';
 import * as motor from './motor.js';
-import { responder, PROFUNDIDADE, resumirConversa, tokensDe } from './agente.js';
-import { ouvir, pararDeOuvir, estaOuvindo, falar, calar } from './voz.js';
+import { responder, PROFUNDIDADE, resumirConversa, tokensDe, transcrever } from './agente.js';
+import { ouvir, pararDeOuvir, estaOuvindo, falar, calar, pedirMicrofone } from './voz.js';
 import { md, esc } from './md.js';
 import { usarSearxng, testarSearxng } from './pesquisa.js';
 import * as sx from './searxng.js';
@@ -21,6 +21,8 @@ import { abrirSeletor, configurarSeletor } from './ui/seletor.js';
 import { abrirGaveta, fecharGaveta, gavetaAberta, configurarGaveta } from './ui/gaveta.js';
 import { abrirPrimeirosPassos } from './ui/primeiros.js';
 import * as anexos from './anexos.js';
+import { Capacitor } from '@capacitor/core';
+import { Nativo } from './nativo.js';
 import * as acoes from './acoes.js';
 import * as bib from './biblioteca.js';
 import { abrirBiblioteca, atualizarBotaoBiblioteca, abrirMenuBiblioteca } from './ui/biblioteca.js';
@@ -142,7 +144,7 @@ async function garantirModelo(outro = null) {
   estado.carregando = true;
   atualizarTopo();
   try {
-    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp, visao: cfg.visao !== false, detalheImagem: cfg.detalheImagem || 1120 });
+    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp, visao: cfg.visao !== false, detalheImagem: cfg.detalheImagem || 1120, audio: cfg.ouvirAudio !== false });
   } finally {
     estado.carregando = false;
     atualizarTopo();
@@ -221,7 +223,9 @@ function desenharUsuario(texto, indice) {
   const extras = lista.length
     ? `<div class="anexos-msg">${lista.map((a) => (a.tipo === 'imagem'
       ? `<img src="${a.miniatura}" alt="${esc(a.nome)}">`
-      : `<span class="chip-arquivo">${ICONES.arquivo}${esc(a.nome)}</span>`)).join('')}</div>`
+      : a.tipo === 'audio'
+        ? `<div class="audio-msg">${ICONES.onda}<span>${esc(a.nome)} · ${esc(a.duracaoTxt || '')}</span>${a.uri ? `<audio controls preload="none" src="${esc(motor.nativo ? Capacitor.convertFileSrc(a.uri) : a.uri)}"></audio>` : ''}</div>`
+        : `<span class="chip-arquivo">${ICONES.arquivo}${esc(a.nome)}</span>`)).join('')}</div>`
     : '';
   el.innerHTML = `<button class="icone editar" type="button" aria-label="Editar">${ICONES.lapis}</button><div class="coluna-usuario">${extras}${texto ? `<div class="balao">${esc(texto)}</div>` : ''}</div>`;
   el.querySelector('.editar').onclick = () => comecarEdicao(indice);
@@ -379,6 +383,7 @@ function desenharResposta(m) {
   el.innerHTML = `<div class="resposta">${md(m.content, m.fontes)}</div>`;
   if (m.pensamento) el.prepend(blocoPensamento(m.pensamento));
   if (m.identificacao?.length) el.append(blocoIdentificacao(m.identificacao));
+  if (m.transcricao && m.transcricao !== m.content) el.append(blocoTranscricao(m.transcricao));
   if (m.acao) el.append(cartaoAcao(m));
   if (m.fontes?.length) el.append(cartoesFontes(m.fontes));
   el.append(barraAcoes(m));
@@ -426,6 +431,25 @@ async function modeloParaFotos() {
   return baixados[0];
 }
 
+/** Modelo que ouve áudio: o atual se ouve; senão o maior Gemma 4 baixado. */
+async function modeloParaAudio() {
+  const atualM = modeloAtual();
+  if (atualM?.audio) return atualM;
+  const baixados = [];
+  for (const x of todosModelos().filter((x) => x.audio)) if ((await motor.baixado(x)) > 0) baixados.push(x);
+  baixados.sort((a, b) => b.gb - a.gb);
+  return baixados[0] || null;
+}
+
+function blocoTranscricao(texto) {
+  const d = document.createElement('details');
+  d.className = 'pensamento transcricao';
+  d.innerHTML = `<summary>${ICONES.onda}<span>Transcrição</span>${ICONES.seta}</summary><div class="texto-pensamento"></div><button class="botao pequeno secundario" type="button">${ICONES.copiar} Copiar</button>`;
+  d.querySelector('.texto-pensamento').textContent = texto;
+  d.querySelector('button').onclick = async () => { await navigator.clipboard?.writeText(texto).catch(() => {}); aviso('Transcrição copiada'); };
+  return d;
+}
+
 /** Um modelo que vê imagens, de preferência já baixado. */
 async function modeloQueVe() {
   const lista = todosModelos().filter((x) => x.visao && x.id !== cfg.modelo);
@@ -448,7 +472,7 @@ async function desenharAnexos() {
   barra.innerHTML = `${docs.length ? `<div class="linha-anexos"><small>Nesta conversa:</small>${docs.map((d) => `<span class="chip-arquivo">${ICONES.arquivo}${esc(d.nome)}<small>${esc(anexos.tamanhoLegivel(d))}</small><button type="button" data-tirar-doc="${d.id}" aria-label="Tirar">×</button></span>`).join('')}</div>` : ''}
     ${pendentes.length ? `<div class="linha-anexos">${pendentes.map((a, i) => (a.tipo === 'imagem'
       ? `<span class="mini-imagem"><img src="${a.miniatura}" alt=""><button type="button" data-tirar="${i}" aria-label="Tirar">×</button></span>`
-      : `<span class="chip-arquivo novo">${ICONES.arquivo}${esc(a.nome)}<small>${esc(anexos.tamanhoLegivel(a))}</small><button type="button" data-tirar="${i}" aria-label="Tirar">×</button></span>`)).join('')}</div>` : ''}
+      : `<span class="chip-arquivo novo">${a.tipo === 'audio' ? ICONES.onda : ICONES.arquivo}${esc(a.nome)}<small>${esc(anexos.tamanhoLegivel(a))}</small><button type="button" data-tirar="${i}" aria-label="Tirar">×</button></span>`)).join('')}</div>` : ''}
     ${alerta}`;
   barra.hidden = false;
   $('usarVisao')?.addEventListener('click', async () => {
@@ -483,6 +507,7 @@ $('menuAnexo').onclick = async (e) => {
   if (!tipo) return;
   $('menuAnexo').hidden = true;
   if (tipo === 'colar') return colarAreaTransferencia();
+  if (tipo === 'gravar') return gravarAnexo();
   const arquivos = await anexos.escolher(tipo);
   for (const f of arquivos) {
     if (pendentes.length >= 6) { aviso('No máximo 6 anexos por mensagem'); break; }
@@ -636,7 +661,12 @@ function criarCockpit(el) {
       }
       if (nome === 'bibliotecaNada') passo('bibliotecaNada', 'Nada sobre isso na Biblioteca — seguindo sem ela');
       if (nome === 'parte') passo('parte', `Lendo a parte ${dados.i} de ${dados.n}`);
-      if (nome === 'trocaVisao') passo('trocaVisao', `Usando o ${dados.nome} para a foto (vê melhor)`);
+      if (nome === 'trocaVisao') passo('trocaVisao', dados.audio ? `Usando o ${dados.nome} para ouvir o áudio` : `Usando o ${dados.nome} para a foto (vê melhor)`);
+      if (nome === 'ouvir') {
+        const e = passo('ouvir', 'Ouvindo o áudio');
+        dados.nomes.forEach((n) => etiqueta(e, n, 'ok'));
+      }
+      if (nome === 'transcrever') passo('transcrever', `Transcrevendo: parte ${dados.i} de ${dados.n}`);
       if (nome === 'ocr') passo('ocr', `Texto na foto: “${dados.texto.slice(0, 60)}${dados.texto.length > 60 ? '…' : ''}”`);
       if (nome === 'agenda') passo('agenda', 'Lendo a sua agenda');
       if (nome === 'hipoteses') {
@@ -662,6 +692,7 @@ function criarCockpit(el) {
 /* ------------------------------ enviar ------------------------------ */
 
 let ultimoCorte = false;
+/** Envia a mensagem. Devolve o texto da resposta (o modo voz fala ele). */
 async function enviar(texto) {
   ultimoCorte = false;
   texto = String(texto || '').trim();
@@ -672,6 +703,12 @@ async function enviar(texto) {
   if (imagensPend.length && !mFotos) {
     desenharAnexos();
     return aviso(`O ${modeloAtual()?.nome || 'modelo'} não vê imagens. Baixe um Gemma 4 ou tire a imagem.`, 5000);
+  }
+  const audiosPend = pendentes.filter((a) => a.tipo === 'audio');
+  const mAudio = audiosPend.length ? await modeloParaAudio() : null;
+  if (audiosPend.length && !mAudio) {
+    desenharAnexos();
+    return aviso('Para ouvir áudios, baixe um Gemma 4 (E2B ou E4B) em Ajustes → Modelos.', 5000);
   }
   const anexosMsg = pendentes;
   pendentes = [];
@@ -713,7 +750,9 @@ async function enviar(texto) {
   let quadro = 0;
   try {
     if (mFotos && mFotos.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mFotos.nome });
-    await garantirModelo(mFotos);
+    if (!mFotos && mAudio && mAudio.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mAudio.nome, audio: true });
+    await garantirModelo(mFotos || mAudio);
+    if (audiosPend.length && motor.nativo && !motor.audioCarregado()) throw new Error('A parte de áudio do Gemma 4 não iniciou neste celular (ou está desligada em Ajustes → Voz e áudio).');
     atual.modelo = cfg.modelo;
     const imagens = [];
     for (const a of imagensPend) imagens.push(motor.nativo ? await anexos.caminhoAbsoluto(a.caminho) : a.caminho);
@@ -730,6 +769,7 @@ async function enviar(texto) {
       modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
+      audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt })),
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); },
       pensamento: (t) => {
@@ -753,9 +793,9 @@ async function enviar(texto) {
     registrarVelocidade(motor.modeloCarregado(), r.porSegundo);
     ultimoCorte = !!r.uso?.cortou;
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
-    const nomeModelo = (mFotos || modeloAtual())?.nome || '';
+    const nomeModelo = (mFotos || mAudio || modeloAtual())?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
-    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}) };
+    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
     if (blocoPensa) {
       blocoPensa.classList.remove('ativo');
       blocoPensa.open = false;
@@ -768,12 +808,14 @@ async function enviar(texto) {
     caixa.classList.remove('cursor');
     caixa.innerHTML = md(final, r.fontes);
     if (r.identificacao?.length) el.append(blocoIdentificacao(r.identificacao));
+    if (r.transcricao && r.transcricao !== final) el.append(blocoTranscricao(r.transcricao));
     if (resposta.acao) el.append(cartaoAcao(resposta));
     if (r.fontes?.length) el.append(cartoesFontes(r.fontes));
     el.append(barraAcoes(resposta));
     rolar();
     if (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando)) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
     segundoPlano.pronta(atual.titulo !== 'Nova conversa' ? atual.titulo : texto, final);
+    respostaDoEnvio = final;
   } catch (e) {
     console.error(e);
     caixa.classList.remove('cursor');
@@ -786,7 +828,177 @@ async function enviar(texto) {
     atualizarMemoria(ultimoCorte);
     segundoPlano.parar();
   }
+  const r = respostaDoEnvio;
+  respostaDoEnvio = '';
+  return r;
 }
+let respostaDoEnvio = '';
+
+/* ------------------------------ gravar do microfone ------------------------------ */
+
+const fmtTempo = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/**
+ * Grava com o microfone (16 kHz mono, no nativo). modo: 'anexo' (vira anexo), 'ditado' (Gemma transcreve para a caixa)
+ * ou 'conversa' (modo voz: para sozinho depois de ~1,4 s de silêncio). Resolve com { caminho, duracao } ou null.
+ */
+const gravacao = {
+  resolver: null,
+  async comecar({ modo = 'anexo', autoParar = false } = {}) {
+    if (!motor.nativo) { aviso('Gravar só funciona no app instalado.'); return null; }
+    if (this.resolver) return null;
+    if (!(await pedirMicrofone())) { aviso('Sem permissão do microfone.'); return null; }
+    calar();
+    try { await Nativo.gravarIniciar(); } catch (e) { aviso(e.message, 4000); return null; }
+    const barra = $('barraGravacao');
+    const t0 = performance.now();
+    let falou = false;
+    let silencioDesde = 0;
+    $('gravModo').textContent = { anexo: 'gravando', ditado: 'ditado offline', conversa: '' }[modo] || '';
+    barra.hidden = modo === 'conversa';
+    const ouvinte = await Nativo.addListener('gravarNivel', (d) => {
+      const n = Number(d.nivel) || 0;
+      $('gravNivel').style.width = `${Math.min(100, n * 140)}%`;
+      $('vozOrbe')?.style.setProperty('--nivel', String(Math.min(1, n * 1.6)));
+      const s = (performance.now() - t0) / 1000;
+      $('gravTempo').textContent = fmtTempo(s);
+      if (s > 600) this.parar(); // no máximo 10 min
+      if (autoParar) {
+        if (n > 0.07) { falou = true; silencioDesde = 0; } else if (falou) {
+          silencioDesde ||= performance.now();
+          if (performance.now() - silencioDesde > 1400) this.parar();
+        } else if (s > 12) this.cancelar(); // ninguém falou
+      }
+    });
+    return new Promise((resolve) => {
+      this.resolver = (r) => { ouvinte.remove(); barra.hidden = true; this.resolver = null; resolve(r); };
+    });
+  },
+  async parar() {
+    if (!this.resolver) return;
+    const fim = this.resolver;
+    this.resolver = () => {};
+    try { fim(await Nativo.gravarParar()); } catch (e) { aviso(e.message); fim(null); }
+  },
+  async cancelar() {
+    if (!this.resolver) return;
+    const fim = this.resolver;
+    this.resolver = () => {};
+    await Nativo.gravarCancelar().catch(() => {});
+    fim(null);
+  },
+};
+$('gravParar').onclick = () => gravacao.parar();
+$('gravCancelar').onclick = () => gravacao.cancelar();
+
+/** Grava e anexa à próxima mensagem. */
+async function gravarAnexo() {
+  const r = await gravacao.comecar({ modo: 'anexo' });
+  if (!r) return;
+  if (r.duracao < 0.5) return aviso('Gravação curta demais');
+  try {
+    pendentes.push(await anexos.deGravacao(r.caminho, r.duracao));
+    desenharAnexos();
+  } catch (e) { aviso(e.message, 4000); }
+}
+
+/** Ditado offline: grava, o Gemma 4 transcreve. */
+async function ditarComGemma({ autoParar = false } = {}) {
+  const r = await gravacao.comecar({ modo: autoParar ? 'conversa' : 'ditado', autoParar });
+  if (!r || r.duracao < 0.4) return '';
+  const m = await modeloParaAudio();
+  if (!m) { aviso('O ditado offline precisa de um Gemma 4 baixado.', 4000); return ''; }
+  const antes = $('entrada').placeholder;
+  $('entrada').placeholder = 'Transcrevendo…';
+  try {
+    await garantirModelo(m);
+    if (!motor.audioCarregado()) throw new Error('A parte de áudio do Gemma 4 não iniciou.');
+    const tmp = await anexos.deGravacao(r.caminho, r.duracao);
+    const t = await transcrever(tmp.pedacos);
+    anexos.apagar(tmp);
+    return t.replace(/^\[[^\]]*\]\s*/, '');
+  } catch (e) {
+    aviso(e.message, 4000);
+    return '';
+  } finally {
+    $('entrada').placeholder = antes;
+  }
+}
+
+/* ------------------------------ modo conversa por voz ------------------------------ */
+
+const modoVoz = {
+  ativo: false,
+  pausado: false,
+  estado(t, texto = '') {
+    $('vozEstado').textContent = t;
+    $('vozTexto').textContent = texto;
+    $('modoVoz').dataset.estado = { 'Ouvindo…': 'ouvindo', 'Pensando…': 'pensando', 'Falando…': 'falando' }[t] || '';
+  },
+  async abrir() {
+    if (!motor.nativo) return aviso('O modo voz funciona no app instalado.');
+    if (estado.gerando) return aviso('Espere a resposta terminar.');
+    this.ativo = true;
+    this.pausado = false;
+    $('modoVoz').hidden = false;
+    $('vozPausar').textContent = 'Pausar';
+    this.ciclo();
+  },
+  fechar() {
+    this.ativo = false;
+    $('modoVoz').hidden = true;
+    pararDeOuvir();
+    gravacao.cancelar();
+    calar();
+  },
+  /** Ouve uma fala: ditado do Android (ao vivo) ou gravação + Gemma (offline), conforme o ajuste. */
+  ouvirUma() {
+    if (cfg.ditado === 'gemma') return ditarComGemma({ autoParar: true });
+    return new Promise((resolve) => {
+      let ultimo = '';
+      ouvir({
+        aoParcial: (t) => { ultimo = t; $('vozTexto').textContent = t; },
+        aoFim: (t) => resolve(t || ultimo),
+        aoErro: () => resolve(''),
+      }).catch(() => resolve(''));
+    });
+  },
+  async ciclo() {
+    let vazios = 0;
+    while (this.ativo) {
+      if (this.pausado) { await new Promise((r) => setTimeout(r, 300)); continue; }
+      this.estado('Ouvindo…');
+      const fala = (await this.ouvirUma()).trim();
+      if (!this.ativo) break;
+      if (!fala) {
+        if (++vazios >= 3) { this.pausado = true; $('vozPausar').textContent = 'Continuar'; this.estado('Pausado', 'Toque em Continuar para falar de novo.'); }
+        continue;
+      }
+      vazios = 0;
+      if (/^(sair|tchau|encerrar|parar|desligar)( do modo voz)?\.?$/i.test(fala)) { this.fechar(); break; }
+      this.estado('Pensando…', fala);
+      estado.perguntouFalando = true;
+      const resposta = await enviar(fala);
+      if (!this.ativo) break;
+      if (resposta) {
+        this.estado('Falando…', '');
+        await falar(resposta, { velocidade: cfg.velocidadeVoz }).catch(() => {});
+      }
+    }
+  },
+};
+$('btnModoVoz').onclick = () => modoVoz.abrir();
+$('fecharVoz').onclick = () => modoVoz.fechar();
+$('vozInterromper').onclick = async () => {
+  // corta a fala ou a resposta e volta a ouvir
+  await calar();
+  if (estado.gerando) motor.parar();
+};
+$('vozPausar').onclick = () => {
+  modoVoz.pausado = !modoVoz.pausado;
+  $('vozPausar').textContent = modoVoz.pausado ? 'Continuar' : 'Pausar';
+  if (modoVoz.pausado) { pararDeOuvir(); gravacao.cancelar(); calar(); modoVoz.estado('Pausado'); }
+};
 
 /* ------------------------------ segundo plano e notificações ------------------------------ */
 
@@ -949,6 +1161,19 @@ $('btnEnviar').onclick = () => (estado.gerando ? motor.parar() : enviar(entrada.
 $('btnMic').onclick = async () => {
   const btn = $('btnMic');
   if (estaOuvindo()) { await pararDeOuvir(); return; }
+  if (cfg.ditado === 'gemma') {
+    if (gravacao.resolver) return gravacao.parar();
+    btn.classList.add('ouvindo');
+    const antes = entrada.value.trim();
+    const t = await ditarComGemma();
+    btn.classList.remove('ouvindo');
+    if (t) {
+      entrada.value = antes ? `${antes} ${t}` : t;
+      ajustarAltura();
+      if (cfg.enviarAoFalar && !estado.gerando) { estado.perguntouFalando = true; enviar(entrada.value); }
+    }
+    return;
+  }
   calar();
   const antes = entrada.value.trim();
   const marcar = (on) => { btn.classList.toggle('ouvindo', on); $('orbe').classList.toggle('ouvindo', on); };

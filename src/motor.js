@@ -49,6 +49,8 @@ export const backendCarregado = () => carregado?.backend || null;
 /** true se o Gemma 4 carregou com o drafter MTP (ligado ou automático). */
 /** O modelo carregado consegue ver imagens agora? */
 export const visaoCarregada = () => !!carregado?.visao;
+/** O modelo carregado entende áudio agora? */
+export const audioCarregado = () => !!carregado?.audio;
 export const mtpCarregado = () => !!carregado?.mtp && carregado.mtp !== 'desligado';
 
 export async function descarregar() {
@@ -59,22 +61,24 @@ export async function descarregar() {
 }
 
 /** Carrega o modelo (ou reaproveita se já estiver com as mesmas opções). */
-export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true, detalheImagem = 1120 } = {}, aoProgresso) {
+export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true, detalheImagem = 1120, audio = true } = {}, aoProgresso) {
   const litert = m.motor === 'litert';
   const comVisao = litert && !!m.visao && visao;
+  const comAudio = litert && !!m.audio && audio;
   if (m.mtp === false) mtp = 'desligado'; // modelo sem drafter: não tenta (evita uma carga que falha)
-  const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}|${comVisao}|${comVisao ? detalheImagem : ''}`;
+  const chave = `${m.id}|${threads}|${contexto}|${gpu}|${litert ? mtp : ''}|${comVisao}|${comVisao ? detalheImagem : ''}|${comAudio}`;
   if (carregado?.chave === chave) return;
   await descarregar();
   if (!nativo) {
     await new Promise((r) => setTimeout(r, 400));
-    carregado = { id: m.id, chave, motor: litert ? 'litert' : 'llama', backend: litert && gpu ? 'gpu' : 'cpu', visao: comVisao, pensar: jeitoDePensar(m) };
+    carregado = { id: m.id, chave, motor: litert ? 'litert' : 'llama', backend: litert && gpu ? 'gpu' : 'cpu', visao: comVisao, audio: comAudio, pensar: jeitoDePensar(m) };
     return;
   }
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
-    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao, detalheImagem });
-    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, pensar: 'nativo', sempre: m.pensa === 'sempre' };
+    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao, detalheImagem, audio: comAudio });
+    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, audio: !!r.audio, pensar: 'nativo', sempre: m.pensa === 'sempre' };
+    if (comAudio && !r.audio) console.warn('[motor] a parte de áudio não iniciou:', r.erroAudio);
     if (comVisao && !r.visao) console.warn('[motor] a parte de visão não iniciou:', r.erroVisao);
     if (r.erroMtp) console.warn('[motor] MTP não iniciou, seguindo sem ele:', r.erroMtp);
     if (gpu && r.backend !== 'gpu') console.warn('[motor] GPU indisponível, usando CPU:', r.erroGpu);
@@ -156,7 +160,7 @@ async function gerar(mensagens, opcoes = {}) {
 
 let seqLitert = 0;
 /** Gemma 4 pelo LiteRT-LM: o sistema vira systemInstruction, o meio vira histórico e a última mensagem é enviada. */
-async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, aoPensamento, imagens = [], pensar = false, amostra = {} } = {}) {
+async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, aoPensamento, imagens = [], audios = [], pensar = false, amostra = {} } = {}) {
   const id = `g${++seqLitert}`;
   const sistema = mensagens.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
   const resto = mensagens.filter((m) => m.role !== 'system');
@@ -182,7 +186,7 @@ async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoT
     // modelos que sempre raciocinam (Qwen3 Thinking) ganham espaço para o pensamento mesmo com o Think desligado
     const nativoPensa = (pensar || !!carregado?.sempre) && carregado?.pensar === 'nativo';
     const r = await Nativo.litertGerar({
-      id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens: maxTokens + (nativoPensa ? 1500 : 0), imagens,
+      id, sistema, historico, mensagem: ultima?.content || '', temperatura, maxTokens: maxTokens + (nativoPensa ? 1500 : 0), imagens, audios,
       pensar: nativoPensa, topK: amostra.topK || 64, topP: amostra.topP ?? 0.95, semente: amostra.semente || 0, repeticao: amostra.repeticao || 1,
     });
     const sp = separarPensamento(r.texto);
@@ -253,6 +257,7 @@ async function demo(mensagens, aoToken, opcoes = {}) {
     texto = JSON.stringify({ pesquisar: true, consultas: [ultima.slice(0, 60), `${ultima.slice(0, 40)} reddit`] });
     return { texto, tokens: 20, porSegundo: 30 };
   }
+  if (/TRANSCRITOR/.test(sistema)) return { texto: 'Oi, tudo bem? Passando para lembrar da reunião amanhã às nove horas, no escritório.', tokens: 20, porSegundo: 30 };
   if (/AÇÕES no celular/.test(sistema)) {
     const t = ultima.toLowerCase();
     const j = /acorda|alarme/.test(t) ? { acao: 'alarme', hora: 6, minuto: 30, rotulo: '', dias: [2, 3, 4, 5, 6] }
