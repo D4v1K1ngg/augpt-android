@@ -17,6 +17,7 @@ import * as embeddings from '../embeddings.js';
 import * as visaoClip from '../visao.js';
 import * as acoesCel from '../acoes.js';
 import { abrirAtualizacao } from './atualizacao.js';
+import { paginaExecucoes } from './execucoes.js';
 import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
@@ -62,6 +63,7 @@ const SECOES = [
   ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
   ['segundo', 'Segundo plano', 'Notificações e continuar fora da tela', ICONES.sino || ICONES.info],
   ['avancado', 'Avançado', 'GPU, MTP, núcleos e memória', ICONES.engrenagem],
+  ['execucoes', 'Execuções', 'Etapas, tokens, tempos e raciocínio · exportar', ICONES.lampada || ICONES.info],
   ['sobre', 'Sobre', 'Versão, aparelho e dados', ICONES.info],
 ];
 
@@ -728,5 +730,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, sobre: paginaSobre };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, sobre: paginaSobre, execucoes: paginaExecucoes };
 export { memoriaNecessaria };

@@ -486,3 +486,29 @@ div.fonte .site svg { width: 12px; height: 12px; vertical-align: -2px; }
 .voz-texto { color: var(--mudo); min-height: 3em; max-width: 340px; font-size: 15px; margin: 0; }
 .voz-botoes { display: flex; gap: 10px; margin-top: 12px; }
 .voz-dica { color: var(--mudo); font-size: 12.5px; position: absolute; bottom: calc(24px + env(safe-area-inset-bottom)); margin: 0; padding: 0 24px; }
+
+/* Execuções */
+.grade-botoes { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+.grade-botoes .botao { flex: 1 1 auto; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.grade-botoes .botao svg { width: 15px; height: 15px; }
+.grupo-exec { margin-bottom: 14px; }
+.grupo-exec-topo { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 6px 0; }
+.grupo-exec-topo b { font-size: 13px; color: var(--mudo); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-exec { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: var(--painel); border: 1px solid var(--linha); border-radius: var(--r); padding: 10px 12px; margin-bottom: 6px; color: inherit; }
+.item-exec .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.item-exec .txt b { font-weight: 500; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item-exec .txt small { color: var(--mudo); font-size: 12px; }
+.item-exec svg { width: 16px; height: 16px; opacity: .5; flex: none; }
+.ponto.ok { background: var(--verde); } .ponto.medio { background: var(--ouro); } .ponto.ruim { background: var(--vermelho); }
+.etapa-exec, .chamada-exec { background: var(--painel); border: 1px solid var(--linha); border-radius: var(--r); padding: 9px 11px; margin-bottom: 6px; }
+.chamada-exec > small { color: var(--mudo); font-size: 12px; display: block; margin: 3px 0 4px; }
+.etapa-exec-topo { display: flex; justify-content: space-between; gap: 8px; font-size: 13.5px; }
+.etapa-exec-topo small { color: var(--mudo); font-variant-numeric: tabular-nums; }
+.barra-tempo { height: 5px; background: rgba(255,255,255,.06); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+.barra-tempo i { display: block; height: 100%; background: var(--ouro); border-radius: 3px; }
+.etapa-exec details, .chamada-exec details { margin-top: 4px; font-size: 12.5px; }
+.etapa-exec summary, .chamada-exec summary { color: var(--mudo); cursor: pointer; }
+.etapa-exec pre, .chamada-exec pre, .resposta-exec { white-space: pre-wrap; word-break: break-word; font-size: 12px; background: rgba(0,0,0,.25); border-radius: 8px; padding: 8px; margin: 4px 0 0; max-height: 320px; overflow: auto; }
+.fontes-exec { padding-left: 18px; font-size: 13px; } .fontes-exec small { color: var(--mudo); }
+.ajuda { color: var(--mudo); font-size: 13px; line-height: 1.45; margin: 0 0 4px; }
+.vazio { color: var(--mudo); font-size: 13.5px; text-align: center; padding: 18px 0; }

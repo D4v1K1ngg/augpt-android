@@ -6,6 +6,7 @@ import { Capacitor } from '@capacitor/core';
 import { initLlama } from 'llama-cpp-capacitor';
 import { Filesystem, Directory } from '@capacitor/filesystem';
 import { Nativo } from './nativo.js';
+import * as registro from './registro.js';
 import { montarPrompt } from './modelos.js';
 
 export const nativo = Capacitor.isNativePlatform();
@@ -141,9 +142,22 @@ export function semPensamento(t) {
  * aoToken recebe o texto acumulado (já limpo) a cada pedaço.
  */
 export function conversar(mensagens, opcoes = {}) {
-  const tarefa = fila.then(() => gerar(mensagens, opcoes));
+  const tarefa = fila.then(() => gerarRegistrando(mensagens, opcoes));
   fila = tarefa.catch(() => {});
   return tarefa;
+}
+
+/** Gera e anota a chamada na execução em andamento (Ajustes → Execuções). */
+async function gerarRegistrando(mensagens, opcoes) {
+  const t0 = performance.now();
+  try {
+    const r = await gerar(mensagens, opcoes);
+    registro.chamada({ mensagens, opcoes, resultado: r, duracaoMs: performance.now() - t0 });
+    return r;
+  } catch (e) {
+    registro.chamada({ mensagens, opcoes, resultado: null, duracaoMs: performance.now() - t0, erro: e });
+    throw e;
+  }
 }
 
 async function gerar(mensagens, opcoes = {}) {
@@ -235,7 +249,7 @@ async function gerarLlama(mensagens, { maxTokens = 1024, temperatura = 0.6, aoTo
   const sp = separarPensamento(r?.content || r?.text || acumulado);
   const texto = sp.resposta;
   const seg = (performance.now() - inicio) / 1000;
-  return { texto, pensamento: sp.pensamento, tokens: r?.timings?.predicted_n || tokens, porSegundo: r?.timings?.predicted_per_second || tokens / seg, parado: !!r?.stopped_word || !!r?.interrupted };
+  return { texto, pensamento: sp.pensamento, tokens: r?.timings?.predicted_n || tokens, porSegundo: r?.timings?.predicted_per_second || tokens / seg, parado: !!r?.stopped_word || !!r?.interrupted, tokensEntrada: r?.timings?.prompt_n || 0, leitura: r?.timings?.prompt_per_second || 0 };
 }
 
 export async function parar() {

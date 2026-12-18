@@ -111,6 +111,10 @@ Se precisar, escreva de 1 a ${n} consultas curtas e DIFERENTES entre si (ângulo
 ${DICA_DO_TIPO[tipo](agora().getFullYear())}
 Responda SOMENTE com JSON, sem mais nada: {"pesquisar": true, "consultas": ["...", "..."]}`;
 
+// no modo automático, isto sempre pesquisa (o modelo pequeno às vezes acha que "sabe" e responde sem):
+// produto com nome e modelo (atk z1, rtx 5070, s26), "é bom?", "vale a pena", "recomenda", preço, review…
+const FORCA_PESQUISA = /\b([a-z]{1,6}[- ]?\d{1,5}[a-z]{0,4}|\d{2,5}[a-z]{1,3})\b.*\b(e bom|eh bom|presta|vale|recomend\w*|confiavel|qualidade|review|opini\w*|compensa)\b|\b(e bom|eh bom|presta|vale a pena|recomend\w*|confiavel|compensa|review|opini\w*|preco|quanto custa|onde comprar)\b.*\b([a-z]{1,6}[- ]?\d{1,5}[a-z]{0,4})\b/;
+
 const PARECE_PESQUISA = /\b(melhor|melhores|preco|quanto custa|vale a pena|comparar|versus|vs|noticia|hoje|agora|atual|lancament\w*|review|especifica\w*|onde comprar|clima|previsao|quem e|quando|202\d)\b/;
 
 export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '') {
@@ -128,6 +132,7 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
   let consultas = (Array.isArray(plano?.consultas) ? plano.consultas : []).map((c) => String(c).trim()).filter((c) => c.length > 2);
   let pesquisar = plano ? !!plano.pesquisar : PARECE_PESQUISA.test(sem(pergunta));
   if (modo === 'sempre' || tipo === 'novidade') pesquisar = true;
+  if (modo === 'auto' && (['produto', 'guia'].includes(tipo) || FORCA_PESQUISA.test(sem(pergunta)))) pesquisar = true;
   if (!pesquisar) return { pesquisar: false, consultas: [] };
   if (!consultas.length) consultas.push(pergunta.slice(0, 120));
 
@@ -282,7 +287,7 @@ FONTES:
 ${fontes}`;
 
 const CONVERSA = `Você é o AuGPT, assistente pessoal rodando localmente no celular do usuário (sem internet nesta resposta). Hoje é ${hoje()}.
-Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se a pergunta depender de informação atual que você não tem, diga que o usuário pode ligar a pesquisa.`;
+Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se a pergunta depender de informação atual ou de um produto que você não conhece bem, diga o que sabe e deixe claro o que pode estar desatualizado; não peça para o usuário ligar nada.`;
 
 /**
  * Responde uma pergunta. `ui` recebe o andamento:

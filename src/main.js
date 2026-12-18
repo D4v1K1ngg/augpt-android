@@ -24,6 +24,8 @@ import * as anexos from './anexos.js';
 import { Capacitor } from '@capacitor/core';
 import { Nativo } from './nativo.js';
 import * as acoes from './acoes.js';
+import * as registro from './registro.js';
+import { aparelho as infoAparelho } from './aparelho.js';
 import * as bib from './biblioteca.js';
 import { abrirBiblioteca, atualizarBotaoBiblioteca, abrirMenuBiblioteca } from './ui/biblioteca.js';
 import { abrirAtualizacao, verificarAoAbrir } from './ui/atualizacao.js';
@@ -748,10 +750,18 @@ async function enviar(texto) {
   const inicio = performance.now();
   let parcial = '';
   let quadro = 0;
+  registro.comecar({
+    conversa: atual, pedido: texto, anexos: anexosMsg, modelo: (mFotos || mAudio || modeloAtual())?.nome || cfg.modelo,
+    ajustes: { modo: cfg.modo, profundidade: cfg.profundidade, think: !!cfg.pensar, contexto: cfg.contexto, mtp: cfg.mtp, gpu: cfg.gpu, biblioteca: !!cfg.bibliotecaLigada, geracao: geracaoDe(modeloAtual()) },
+    aparelho: await infoAparelho().catch(() => ({})),
+  });
+  let fimRegistro = { resultado: 'erro' };
   try {
+    registro.etapa('carregar modelo');
     if (mFotos && mFotos.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mFotos.nome });
     if (!mFotos && mAudio && mAudio.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mAudio.nome, audio: true });
     await garantirModelo(mFotos || mAudio);
+    if (registro.emAndamento()) registro.emAndamento().modelo = `${acharModelo(cfg.modelo)?.nome || cfg.modelo} · ${motor.backendCarregado?.() || ''}`;
     if (audiosPend.length && motor.nativo && !motor.audioCarregado()) throw new Error('A parte de áudio do Gemma 4 não iniciou neste celular (ou está desligada em Ajustes → Voz e áudio).');
     atual.modelo = cfg.modelo;
     const imagens = [];
@@ -771,7 +781,7 @@ async function enviar(texto) {
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt })),
     }, {
-      etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); },
+      etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); },
       pensamento: (t) => {
         if (!blocoPensa) {
           inicioPensa = performance.now();
@@ -816,7 +826,9 @@ async function enviar(texto) {
     if (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando)) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
     segundoPlano.pronta(atual.titulo !== 'Nova conversa' ? atual.titulo : texto, final);
     respostaDoEnvio = final;
+    fimRegistro = { resultado: r.parado ? 'parado' : 'concluido', resposta: final, fontes: r.fontes, uso: r.uso, info };
   } catch (e) {
+    fimRegistro = { resultado: 'erro', erro: e, resposta: parcial };
     console.error(e);
     caixa.classList.remove('cursor');
     caixa.innerHTML = `<p class="erro">${esc(e.message || String(e))}</p>`;
@@ -827,6 +839,7 @@ async function enviar(texto) {
     atualizarTopo();
     atualizarMemoria(ultimoCorte);
     segundoPlano.parar();
+    registro.terminar(fimRegistro);
   }
   const r = respostaDoEnvio;
   respostaDoEnvio = '';

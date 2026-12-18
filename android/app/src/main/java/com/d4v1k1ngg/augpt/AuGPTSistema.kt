@@ -133,6 +133,27 @@ class AuGPTSistema : Plugin() {
         call.resolve()
     }
 
+    /** Grava um texto num arquivo do cache e abre o menu de compartilhar do Android com ele (WhatsApp, Drive, Arquivos…). */
+    @PluginMethod
+    fun compartilharArquivo(call: PluginCall) {
+        val nome = (call.getString("nome") ?: "augpt.txt").replace(Regex("[^A-Za-z0-9 ._-]"), "_")
+        val conteudo = call.getString("conteudo") ?: return call.reject("sem conteúdo")
+        val mime = call.getString("mime") ?: "text/plain"
+        try {
+            val dir = File(context.cacheDir, "exportar").apply { mkdirs() }
+            val f = File(dir, nome)
+            f.writeText(conteudo)
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+            val i = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                .putExtra(Intent.EXTRA_SUBJECT, call.getString("titulo") ?: nome)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startActivity(Intent.createChooser(i, call.getString("titulo") ?: "Exportar").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            call.resolve()
+        } catch (t: Throwable) {
+            call.reject(t.message ?: t.toString())
+        }
+    }
+
     private fun nomeDe(u: Uri): String? = try {
         context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     } catch (_: Throwable) { null }
