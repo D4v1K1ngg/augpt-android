@@ -61,13 +61,14 @@ export async function baixar(nova) {
   baixando = { bytes: 0, total: nova.tamanho, texto: 'Começando…' };
   avisar('atualizacao');
   try {
-    const { id } = await Nativo.baixarIniciar({ url: nova.url, arquivo, pasta: PASTA, titulo: `AuGPT ${nova.versao}`, dadosMoveis: true });
+    const { id } = await Nativo.baixarIniciar({ url: nova.url, arquivo, pasta: PASTA, titulo: `atualização ${nova.versao}`, descricao: 'Baixando a atualização', dadosMoveis: true });
     for (;;) {
       await new Promise((r) => setTimeout(r, 700));
       const e = await Nativo.baixarEstado({ id });
       if (e.estado === 'ok') break;
-      if (e.estado === 'falhou' || e.estado === 'sumiu') throw new Error(`O download falhou (${e.motivo || e.estado}).`);
-      baixando = { bytes: e.bytes, total: nova.tamanho, texto: `${Math.round((e.bytes / nova.tamanho) * 100)}% · ${Math.round(e.bytes / 1e6)} de ${Math.round(nova.tamanho / 1e6)} MB` };
+      if (e.estado === 'falhou' || e.estado === 'sumiu') throw new Error(`O download falhou (${e.motivo || e.estado})`);
+      if (e.estado === 'pausado') baixando = { ...baixando, texto: `Pausado: ${e.motivo || 'esperando conexão'}` };
+      if (e.estado !== 'pausado') baixando = { bytes: e.bytes, total: nova.tamanho, texto: `${Math.round((e.bytes / nova.tamanho) * 100)}% · ${Math.round(e.bytes / 1e6)} de ${Math.round(nova.tamanho / 1e6)} MB` };
       avisar('atualizacao');
     }
     baixando = { bytes: nova.tamanho, total: nova.tamanho, texto: 'Conferindo o arquivo…' };

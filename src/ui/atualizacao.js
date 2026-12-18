@@ -4,11 +4,22 @@
 import { $, cfg, salvarCfg, aviso, ICONES, ouvir as ouvirEvento } from '../estado.js';
 import { esc } from '../md.js';
 import * as atualizacao from '../atualizacao.js';
+import { Celular } from '../acoes.js';
 import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
 
 let ultimo = null; // resultado do último verificar()
 let pronto = null; // caminho do APK baixado e conferido
 let erro = '';
+let etapa = '';
+let esperandoPermissao = false;
+
+// voltou da tela "instalar apps desconhecidos": continua sozinho
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && esperandoPermissao && pronto) {
+    esperandoPermissao = false;
+    setTimeout(instalarAgora, 600);
+  }
+});
 let desligar = null;
 
 export const ultimaVerificacao = () => ultimo;
@@ -50,8 +61,12 @@ const pagina = {
           ${p ? `<div class="dl"><div class="barra"><i style="width:${p.total ? (p.bytes / p.total) * 100 : 0}%"></i></div><span class="progresso-txt">${esc(p.texto)}</span></div>`
             : pronto ? `<p class="acao-estado ok">Baixada e conferida (SHA-256 ✓).</p><button class="botao" id="atuInstalar" type="button">Instalar agora</button>`
               : `<button class="botao" id="atuBaixar" type="button">${ICONES.baixar} Baixar e instalar</button>`}
+          ${etapa && !erro ? `<p class="sx-nota">${esc(etapa)}</p>` : ''}
           ${erro ? `<p class="acao-aviso">${esc(erro)}</p>` : ''}
-          ${!p && !pronto ? '<button class="botao pequeno secundario" id="atuIgnorar" type="button">Pular esta versão</button>' : ''}
+          <div class="botoes">
+            ${!p && !pronto ? '<button class="botao pequeno secundario" id="atuIgnorar" type="button">Pular esta versão</button>' : ''}
+            <button class="botao pequeno secundario" id="atuNavegador" type="button">Baixar pelo navegador</button>
+          </div>
         </div>
         <p class="sx-nota">As conversas, os modelos e os ajustes continuam: a atualização só troca o app. O Android mostra a tela de instalação e pede a sua confirmação.</p>`;
     }
@@ -67,17 +82,27 @@ const pagina = {
       aviso('Esta versão não será mais oferecida; a próxima sim');
       redesenharFolha();
     });
-    $('atuBaixar')?.addEventListener('click', async () => {
+    $('atuBaixar')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
       erro = '';
+      etapa = 'Iniciando o download…';
       try {
         const baixa = atualizacao.baixar(r.nova);
         redesenharFolha();
         pronto = await baixa;
+        etapa = 'Abrindo o instalador do Android…';
+        redesenharFolha();
         await instalarAgora();
-      } catch (e) {
-        erro = e.message || String(e);
+      } catch (er) {
+        erro = `${er?.message || er}. Se continuar, use “Baixar pelo navegador”.`;
       }
       redesenharFolha();
+    });
+    // plano B: o navegador baixa o APK e o Android oferece instalar
+    $('atuNavegador')?.addEventListener('click', () => {
+      const url = r?.nova?.url || 'https://github.com/D4v1K1ngg/augpt-android/releases/tag/ultima';
+      if (Celular) Celular.executar({ tipo: 'link', url }).catch(() => window.open(url, '_blank'));
+      else window.open(url, '_blank');
     });
     $('atuInstalar')?.addEventListener('click', instalarAgora);
   },
@@ -85,13 +110,17 @@ const pagina = {
 
 async function instalarAgora() {
   if (!pronto) return;
-  const r = await atualizacao.instalar(pronto).catch((e) => ({ erro: e.message }));
+  const r = await atualizacao.instalar(pronto).catch((e) => ({ erro: e.message || String(e) }));
   if (r.precisaPermissao) {
-    aviso('Libere "Permitir desta fonte" para o AuGPT e volte: depois toque em Instalar agora', 7000);
+    esperandoPermissao = true;
+    etapa = 'Libere “Permitir desta fonte” para o AuGPT e volte: a instalação continua sozinha.';
+    aviso('Libere "Permitir desta fonte" e volte para o AuGPT', 7000);
   } else if (r.erro) {
-    erro = r.erro;
-    redesenharFolha();
+    erro = `Não consegui abrir o instalador: ${r.erro}`;
+  } else {
+    etapa = 'Instalador aberto: confirme em “Atualizar”.';
   }
+  redesenharFolha();
 }
 
 async function conferir() {

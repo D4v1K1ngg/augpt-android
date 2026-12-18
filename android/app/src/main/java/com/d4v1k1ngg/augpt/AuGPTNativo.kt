@@ -191,7 +191,7 @@ class AuGPTNativo : Plugin() {
         parcial.delete()
         val pedido = DownloadManager.Request(Uri.parse(url))
             .setTitle("AuGPT · $titulo")
-            .setDescription("Baixando modelo")
+            .setDescription(call.getString("descricao") ?: "Baixando")
             .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
             .setDestinationInExternalFilesDir(context, null, "$pasta/$arquivo.parcial")
             .setAllowedOverMetered(call.getBoolean("dadosMoveis", true) ?: true)
