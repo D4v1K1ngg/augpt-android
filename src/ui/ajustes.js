@@ -18,7 +18,7 @@ import * as visaoClip from '../visao.js';
 import * as acoesCel from '../acoes.js';
 import { abrirAtualizacao } from './atualizacao.js';
 import { paginaExecucoes } from './execucoes.js';
-import { abrirFolha, empurrar, redesenharFolha, paginaAtual } from './folha.js';
+import { abrirFolha, empurrar, redesenharFolha, paginaAtual, fecharFolha } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
 export const configurarAjustes = (a) => { acoes = a; };
@@ -59,6 +59,7 @@ const SECOES = [
   ['imagens', 'Imagens', 'Detalhe e identificação de fotos', ICONES.imagem],
   ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app || ICONES.raio],
   ['atalhos', 'Widget e atalhos', 'Tela inicial, botão lateral, barra de notificações', ICONES.raio || ICONES.app],
+  ['notificacoes', 'Resumo de notificações', '“O que eu perdi?” · tudo fica no celular', ICONES.sino || ICONES.info],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
   ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
   ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
@@ -537,6 +538,29 @@ const paginaAtalhos = {
   },
 };
 
+const paginaNotificacoes = {
+  titulo: 'Resumo de notificações',
+  async desenhar(el) {
+    const F = await import('../ferramentas.js');
+    const st = F.nativo ? await F.Ferramentas.notifEstado().catch(() => ({ permitido: false, ignorados: [] })) : { permitido: true, ignorados: [] };
+    const lista = st.permitido ? await F.notificacoes(48).catch(() => []) : [];
+    const apps = new Map();
+    for (const n of lista) apps.set(n.pacote || n.app, { app: n.app, pacote: n.pacote || n.app, n: (apps.get(n.pacote || n.app)?.n || 0) + 1 });
+    const ignorados = new Set(st.ignorados || []);
+    el.innerHTML = `
+      <p class="ajuda">Peça no chat: <b>“o que eu perdi?”</b>, <b>“resume minhas notificações”</b> ou <b>“tem mensagem nova?”</b>. O AuGPT guarda só o texto das notificações das últimas 48 horas, no celular, e nada é enviado para fora.</p>
+      <div class="cartao-modelo"><div class="cab"><strong>Acesso às notificações</strong>${st.permitido ? '<span class="selo">liberado</span>' : '<span class="selo cpu">desligado</span>'}</div>
+        <p>${st.permitido ? `${lista.length} notificações guardadas nas últimas 48 h.` : 'O Android pede que você libere manualmente. Vai aparecer um aviso dizendo que o app pode ler as notificações: é isso mesmo, para poder resumir.'}</p>
+        <div class="botoes">${st.permitido ? '<button class="botao pequeno" id="ntResumir" type="button">Resumir agora</button><button class="botao pequeno secundario" id="ntLimpar" type="button">Apagar o que foi guardado</button>' : ''}
+        <button class="botao pequeno ${st.permitido ? 'secundario' : ''}" id="ntPermitir" type="button">${st.permitido ? 'Desligar acesso' : 'Liberar acesso'}</button></div></div>
+      ${apps.size ? `<h3>Apps</h3><p class="ajuda">Desmarque os que o AuGPT não deve guardar.</p>${[...apps.values()].sort((a, b) => b.n - a.n).map((a) => campo(esc(a.app), `${a.n} nas últimas 48 h`, `<input class="chave" data-pacote="${esc(a.pacote)}" type="checkbox" ${ignorados.has(a.pacote) ? '' : 'checked'}>`)).join('')}` : ''}`;
+    $('ntPermitir').onclick = () => F.abrirPermissao('notificacoes');
+    $('ntResumir')?.addEventListener('click', () => { fecharFolha(); estado.enviarPedido?.('Resuma minhas notificações das últimas 24 horas'); });
+    $('ntLimpar')?.addEventListener('click', async () => { if (F.nativo) await F.Ferramentas.notifLimpar(); redesenharFolha(); });
+    el.querySelectorAll('[data-pacote]').forEach((c) => (c.onchange = () => F.nativo && F.Ferramentas.notifIgnorar({ pacote: c.dataset.pacote, ignorar: !c.checked })));
+  },
+};
+
 const paginaSegundo = {
   titulo: 'Segundo plano',
   async desenhar(el) {
@@ -766,5 +790,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, sobre: paginaSobre, execucoes: paginaExecucoes };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, notificacoes: paginaNotificacoes, sobre: paginaSobre, execucoes: paginaExecucoes };
 export { memoriaNecessaria };

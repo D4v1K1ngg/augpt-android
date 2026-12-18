@@ -14,6 +14,7 @@ import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImag
 import * as visao from './visao.js';
 import * as acoes from './acoes.js';
 import * as notas from './notas.js';
+import * as ferramentas from './ferramentas.js';
 import * as bib from './biblioteca.js';
 import * as embeddings from './embeddings.js';
 
@@ -683,12 +684,48 @@ async function responderAcao(pergunta, historico, { ui, comResumo, final, hist }
     const texto = achadas.length ? `Achei nas suas notas:\n${notas.emMarkdown(achadas)}` : `Não achei nada sobre “${p.busca}” nas suas notas.`;
     return { texto, fontes: [], tipo: 'notas', acao: { tipo: 'abrirNotas' } };
   }
-  // nota e lembrete: salva na hora (o cartão mostra "Desfazer")
+  if (p.leitura === 'estado') {
+    const e = await ferramentas.estado();
+    return { texto: ferramentas.estadoComoTexto(e), fontes: [], tipo: 'celular' };
+  }
+  if (p.leitura === 'digitalizar') {
+    return { texto: 'Abra o scanner, enquadre o documento e tire as fotos das páginas. Depois eu leio o texto e você escolhe o que fazer.', fontes: [], tipo: 'acao', acao: { tipo: 'digitalizar' } };
+  }
+  if (p.leitura === 'traduzir' && p.texto.trim()) {
+    ui.etapa('traduzir');
+    try {
+      const r = await ferramentas.traduzir(p.texto, p.para);
+      return { texto: `${r.texto}\n\n— tradução offline (${ferramentas.nomeIdioma(r.de)} → ${ferramentas.nomeIdioma(r.para)})`, fontes: [], tipo: 'traducao', acao: { tipo: 'traducao', original: p.texto, para: r.para, de: r.de } };
+    } catch (e) {
+      console.warn('[traduzir] offline falhou, o modelo traduz', e);
+      return null;
+    }
+  }
+  if (p.leitura === 'notificacoes') {
+    if (!(await ferramentas.notificacoesPermitidas())) {
+      return { texto: 'Para eu ler e resumir suas notificações, libere o **Acesso às notificações** para o AuGPT. Tudo fica só no celular: eu guardo o texto das notificações das últimas 48 horas e nada é enviado para fora.', fontes: [], tipo: 'acao', acao: { tipo: 'permissaoNotif' } };
+    }
+    ui.etapa('notificacoes');
+    const lista = await ferramentas.notificacoes(p.horas);
+    if (!lista.length) return { texto: `Nenhuma notificação guardada nas últimas ${p.horas} horas. (Eu só vejo as que chegam depois que o acesso foi liberado.)`, fontes: [], tipo: 'celular' };
+    ui.etapa('escrever', { semPesquisa: true });
+    const sis = comResumo(NOTIFICACOES(ferramentas.notificacoesComoTexto(lista), p.horas, lista.length));
+    const r = await conversar([{ role: 'system', content: sis }, { role: 'user', content: pergunta }], final({ maxTokens: 900, temperatura: 0.3, aoToken: ui.texto }));
+    return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'notificacoes' };
+  }
+  // nota, lembrete e controles do celular: faz na hora (o cartão mostra o resultado)
   if (p.auto) {
-    const r = await acoes.executar(p.nativo);
-    p.estado = 'feito';
-    p.notaId = r.nota;
-    return { texto: p.tipo === 'nota' ? 'Anotado.' : 'Pronto, vou te lembrar.', fontes: [], tipo: 'acao', acao: p };
+    try {
+      const r = await acoes.executar(p.nativo);
+      p.estado = 'feito';
+      p.notaId = r.nota;
+      if (p.tipo === 'controle' && r.nivel != null && /: (mais|menos|mudo|som|ajustado)$/.test(p.titulo)) p.titulo = p.titulo.replace(/: [^:]+$/, `: ${r.nivel}%`);
+      return { texto: p.tipo === 'nota' ? 'Anotado.' : p.tipo === 'lembrete' ? 'Pronto, vou te lembrar.' : 'Feito.', fontes: [], tipo: 'acao', acao: p };
+    } catch (e) {
+      p.aviso = e.message;
+      p.permissao = e.permissao || '';
+      return { texto: 'Preciso de uma permissão para isso:', fontes: [], tipo: 'acao', acao: p };
+    }
   }
   if (p.leitura === 'contato') {
     const contatos = await acoes.buscarContatos(p.nome);
@@ -709,6 +746,17 @@ export function ehIdentificacao(pergunta) {
   if (!t) return true;
   return /\b(o que (e|eh|seria|sao|sera) (isso|isto|esse|essa|este|esta|aqui|aquilo)|o que (e|eh) (isso|isto)|que (coisa|planta|bicho|animal|fruta|comida|alimento|inseto|objeto|peca|flor|arvore|raca|marca|modelo|tipo|especie|passaro|ave|cobra|aranha|cogumelo|semente|castanha|pedra|mineral|carro|moto|peixe) (e|eh|seria) (essa|esse|isso|esta|este)|identifi\w*|reconhe\w*|sabe o que (e|eh)|qual (e|eh) (esse|essa|isso|o nome)|como (se )?chama (isso|esse|essa)|nome d(isso|esse|essa|e (isso|esse|essa))|o que (tem|aparece) na (foto|imagem)|que (e|eh) isso)\b/.test(t) || /^(o que e|que e|oq e|oque e)\b/.test(t) || /\bo que (e|eh)\s*\?*\s*$/.test(t);
 }
+
+const NOTIFICACOES = (lista, horas, n) => `Você é o AuGPT, no celular do usuário. Hoje é ${hoje()}.
+Abaixo estão as ${n} notificações das últimas ${horas} horas, agrupadas por app (mais recentes primeiro).
+Faça um RESUMO em português do Brasil, direto, sem se apresentar:
+1. **Importante**: mensagens de pessoas que pedem resposta, compromissos, prazos, cobranças, códigos, entregas, alertas de banco/segurança.
+2. **Conversas**: quem mandou mensagem e o assunto, em uma linha por pessoa ou grupo.
+3. **O resto**: uma linha juntando promoções, avisos de apps e redes sociais (não liste um por um).
+No fim, se houver compromisso ou prazo, sugira: "Quer que eu crie um lembrete para …?".
+Não invente nada que não esteja nas notificações. Não repita códigos de verificação inteiros.
+
+${lista}`;
 
 const OBSERVADOR = `Você identifica o que aparece em fotos. Olhe com MUITA atenção antes de concluir.
 Responda SOMENTE com JSON, neste formato:

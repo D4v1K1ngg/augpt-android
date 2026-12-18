@@ -292,7 +292,13 @@ async function demo(mensagens, aoToken, opcoes = {}) {
   if (/AÇÕES no celular/.test(sistema)) {
     const t = ultima.toLowerCase();
     const amanha = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
-    const j = /anota|guarda que/.test(t) ? { acao: 'nota', texto: 'Comprar um filtro de linha para o escritório', categoria: 'Compras' }
+    const j = /lanterna/.test(t) ? { acao: 'lanterna', ligar: !/deslig/.test(t) }
+      : /bateria/.test(t) ? { acao: 'estado_celular' }
+      : /notifica|perdi/.test(t) ? { acao: 'notificacoes', horas: 24 }
+      : /traduz/.test(t) ? { acao: 'traduzir', texto: 'Good morning, how are you?', para: 'português' }
+      : /wi-?fi/.test(t) ? { acao: 'painel', qual: 'wifi' }
+      : /volume/.test(t) ? { acao: 'volume', nivel: '60', canal: 'midia' }
+      : /anota|guarda que/.test(t) ? { acao: 'nota', texto: 'Comprar um filtro de linha para o escritório', categoria: 'Compras' }
       : /me lembra|me avisa/.test(t) ? { acao: 'lembrete', texto: 'Verificar o inversor solar', data: amanha, hora: '09:00', repetir: /todo/.test(t) ? 'mensal' : 'nao', categoria: 'Casa' }
       : /pendente|anotei sobre/.test(t) ? (/anotei sobre/.test(t) ? { acao: 'buscar_nota', busca: 'filtro de linha' } : { acao: 'pendencias' })
       : /acorda|alarme/.test(t) ? { acao: 'alarme', hora: 6, minuto: 30, rotulo: '', dias: [2, 3, 4, 5, 6] }

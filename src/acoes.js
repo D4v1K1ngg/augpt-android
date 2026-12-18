@@ -7,6 +7,7 @@
 import { registerPlugin, Capacitor } from '@capacitor/core';
 import { conversar } from './motor.js';
 import * as notas from './notas.js';
+import * as ferramentas from './ferramentas.js';
 
 export const Celular = registerPlugin('AuGPTCelular');
 const nativo = Capacitor.isNativePlatform();
@@ -31,6 +32,15 @@ const PADROES = [
   /\b(pendente|pendentes|pendencias?|minhas notas|meus lembretes|o que (eu )?anotei|o que (eu )?tenho (pra|para) fazer|lista de (compras|tarefas))\b/,
   /\b(todo dia|toda (segunda|terca|quarta|quinta|sexta|semana)|todo (sabado|domingo|mes)|todos os dias)\b.*\b(lembr\w*|avis\w*)\b/,
   /\b(me avis\w*|me cobr\w*)\b/,
+  // controle do celular, notificações, tradução e scanner
+  /\b(lanterna|flash)\b/,
+  /\b(bateria|carga do celular|armazenamento|espaco (livre|no celular|sobrando)|memoria (do|no) celular|quanto de ram)\b/,
+  /\b(volume|aumenta(r)? o som|abaixa(r)? o som|tira o som|silencioso|modo vibrar|so vibrar|no vibra)\b/,
+  /\b(brilho)\b/,
+  /\b(wi-?fi|bluetooth|dados moveis|nfc|localizacao|gps|modo aviao|nao perturbe|economia de (energia|bateria)|hotspot|roteador do celular|ancoragem)\b/,
+  /\b(notificac\w+|o que (eu )?perdi|mensagens? nova|quem me mandou|o que chegou)\b/,
+  /\b(traduz\w*|traducao|como (se )?(diz|fala|escreve) .* em [a-z]+|em ingles|em espanhol)\b/,
+  /\b(digitaliz\w*|escane\w*|scanner|scanear|escanear)\b/,
 ];
 
 /** Regra rápida: a frase parece um pedido de ação no celular? */
@@ -66,6 +76,15 @@ Responda SOMENTE com JSON, um destes formatos:
 {"acao":"navegar","destino":"endereço ou lugar","app":"maps ou waze","modo":"carro, a pe ou bicicleta"}
 {"acao":"musica","busca":"o que tocar","app":"spotify, youtube ou vazio"}
 {"acao":"abrir","app":"nome do app"}
+{"acao":"lanterna","ligar":true}   (ligar false para desligar)
+{"acao":"volume","nivel":"0 a 100, mais, menos, mudo ou som","canal":"midia, toque, alarme ou notificacao"}
+{"acao":"brilho","nivel":"0 a 100, mais, menos ou auto"}
+{"acao":"modo_som","modo":"silencioso, vibrar ou normal"}
+{"acao":"painel","qual":"wifi, bluetooth, internet, dados, nfc, localizacao, modo_aviao, nao_perturbe, economia, tela, som, armazenamento ou hotspot"}   (abrir/ligar/desligar essas coisas)
+{"acao":"estado_celular"}   (bateria, carga, espaço livre, memória do celular)
+{"acao":"notificacoes","horas":24}   (resumir notificações, "o que eu perdi", mensagens novas)
+{"acao":"traduzir","texto":"o texto exato a traduzir","para":"idioma de destino em português"}
+{"acao":"digitalizar"}   (escanear/digitalizar um documento com a câmera)
 {"acao":"nenhuma"}   (quando NÃO é um pedido para fazer algo no celular)
 Regras: datas relativas ("amanhã", "sexta", "daqui 2 horas") viram datas e horas reais a partir de agora.
 "Me lembra de X às 18h" e "me avisa…" são lembrete; "todo dia 5" é mensal no dia 5; sem hora dita, use 09:00.
@@ -171,6 +190,26 @@ export async function preparar(j) {
     };
   }
   if (a === 'pendencias') return { leitura: 'pendencias' };
+  if (['lanterna', 'volume', 'brilho', 'modo_som', 'painel'].includes(a)) {
+    const nomesPainel = { wifi: 'Wi‑Fi', bluetooth: 'Bluetooth', internet: 'Internet', dados: 'Dados móveis', nfc: 'NFC', localizacao: 'Localização', modo_aviao: 'Modo avião', nao_perturbe: 'Não perturbe', economia: 'Economia de energia', tela: 'Tela', som: 'Sons', armazenamento: 'Armazenamento', hotspot: 'Roteador Wi‑Fi' };
+    const nivel = String(j.nivel ?? '').trim();
+    const params = a === 'lanterna' ? { tipo: 'lanterna', ligar: j.ligar !== false }
+      : a === 'volume' ? { tipo: 'volume', nivel, canal: j.canal || 'midia' }
+        : a === 'brilho' ? { tipo: 'brilho', nivel }
+          : a === 'modo_som' ? { tipo: 'som', modo: j.modo || 'normal' }
+            : { tipo: 'painel', qual: j.qual || '' };
+    const titulo = a === 'lanterna' ? (params.ligar ? 'Lanterna ligada' : 'Lanterna desligada')
+      : a === 'volume' ? `Volume ${params.canal === 'midia' ? 'de mídia' : `do ${params.canal}`}: ${/^\d+$/.test(nivel) ? `${nivel}%` : nivel || 'ajustado'}`
+        : a === 'brilho' ? `Brilho: ${/^\d+$/.test(nivel) ? `${nivel}%` : nivel === 'auto' ? 'automático' : nivel}`
+          : a === 'modo_som' ? `Modo ${params.modo}`
+            : `Abrindo ${nomesPainel[params.qual] || 'as configurações'}`;
+    const linhas = a === 'painel' ? ['O Android não deixa apps ligarem e desligarem isso sozinhos: abri o painel para você tocar.'] : [];
+    return { tipo: 'controle', icone: a === 'lanterna' ? 'lanterna' : a === 'painel' ? 'ajustes' : 'som', titulo, linhas, auto: true, nativo: { tipo: 'controle', controle: params } };
+  }
+  if (a === 'estado_celular') return { leitura: 'estado' };
+  if (a === 'notificacoes') return { leitura: 'notificacoes', horas: Math.max(1, Math.min(48, Number(j.horas) || 24)) };
+  if (a === 'traduzir') return { leitura: 'traduzir', texto: String(j.texto || ''), para: ferramentas.codigoIdioma(j.para || 'português') };
+  if (a === 'digitalizar') return { leitura: 'digitalizar' };
   if (a === 'buscar_nota') return { leitura: 'buscar_nota', busca: j.busca || '' };
   if (a === 'evento') {
     const lembrete = false;
@@ -232,6 +271,15 @@ export async function preparar(j) {
 export async function executar(nativoParams) {
   if (!nativoParams) throw new Error('Nada para fazer.');
   // notas e lembretes são do próprio AuGPT (não abrem outro app)
+  if (nativoParams.tipo === 'controle') {
+    const r = await ferramentas.controlar(nativoParams.controle);
+    if (r && r.ok === false && r.permissao) {
+      const e = new Error(r.permissao === 'brilho' ? 'Para mudar o brilho, libere “Alterar configurações do sistema” para o AuGPT.' : 'Para mudar o modo de som, libere o acesso ao “Não perturbe” para o AuGPT.');
+      e.permissao = r.permissao;
+      throw e;
+    }
+    return { ok: true, ...r };
+  }
   if (nativoParams.tipo === 'nota' || nativoParams.tipo === 'lembrete') {
     const n = await notas.salvar({ texto: nativoParams.texto, categoria: nativoParams.categoria, lembrete: nativoParams.lembrete || null, origem: 'chat' });
     return { ok: true, nota: n.id };

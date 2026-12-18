@@ -10,6 +10,8 @@ import { ler, dominio } from '../pesquisa.js';
 import { arquivoComoFile } from '../sistema.js';
 import { abrirFolha, empurrar, fecharFolha } from './folha.js';
 import { novaNotaCom } from './notas.js';
+import { abrirTradutor } from './tradutor.js';
+import { Ferramentas, nativo as temNativo } from '../ferramentas.js';
 
 const URL_SO = /^\s*(https?:\/\/\S+)\s*$/;
 const EXTRAIR = 'Extraia os dados importantes: datas e horários, prazos, valores, nomes, telefones, e-mails, endereços, links e tarefas. Organize em tópicos curtos. Se houver um compromisso ou prazo, sugira no final criar um lembrete.';
@@ -41,17 +43,28 @@ export function abrirRecebido(d, acoes) {
     add('resumir', 'Resumir', tipo === 'link' ? 'Lê a página e resume' : 'Os pontos principais', 'lampada', 'b-ouro', () => acoes.enviar(`Resuma ${alvo}${corpo}`, d, { semTexto: true }));
     add('explicar', 'Explicar', 'De um jeito simples', 'livro', 'b-azul', () => acoes.enviar(`Explique de um jeito simples ${alvo}${corpo}`, d, { semTexto: true }));
     add('extrair', 'Extrair dados', 'Datas, valores, contatos, tarefas', 'faisca', 'b-verde', () => acoes.enviar(`${EXTRAIR}\n\n${tipo === 'link' ? `Página: ${link}` : tipo === 'documento' ? '' : texto}`, d, { semTexto: true }));
-    add('traduzir', 'Traduzir', 'Para o português', 'onda', 'b-roxo', () => acoes.enviar(`Traduza para o português do Brasil (se já estiver em português, traduza para o inglês) ${tipo === 'texto' ? `o texto abaixo, mantendo o formato:${corpo}` : alvo}`, d, { semTexto: true }));
+    if (tipo === 'texto' || d.digitalizado?.texto) add('traduzir', 'Traduzir', 'Offline, na hora', 'onda', 'b-roxo', () => abrirTradutor(texto || d.digitalizado.texto, 'pt'));
+    else add('traduzir', 'Traduzir', 'Para o português', 'onda', 'b-roxo', () => acoes.enviar(`Traduza para o português do Brasil (se já estiver em português, traduza para o inglês) ${alvo}`, d, { semTexto: true }));
+    if (d.digitalizado?.pdf) {
+      add('salvarPdf', 'Salvar PDF', 'Em Downloads/AuGPT', 'arquivo', 'b-azul', async () => {
+        try {
+          const r = await Ferramentas.salvarEmDownloads({ caminho: d.digitalizado.pdf, nome: `${d.digitalizado.nome}.pdf`, mime: 'application/pdf' });
+          aviso(`PDF salvo em ${r.onde}`, 4000);
+        } catch (e) { aviso(e.message, 4000); }
+      });
+      add('enviarPdf', 'Enviar PDF', 'WhatsApp, e-mail, Drive…', 'compartilhar', 'b-verde', () => Ferramentas.compartilharCaminho({ caminho: d.digitalizado.pdf, mime: 'application/pdf' }).catch((e) => aviso(e.message)));
+    }
     if (tipo !== 'documento') add('nota', 'Salvar como nota', 'Em Notas, com lembrete se quiser', 'lapis', 'b-ciano', () => novaNotaCom(texto));
     add('biblioteca', 'Guardar na Biblioteca', 'Para consultar depois, offline', 'livro', 'b-laranja', () => empurrar(paginaGuardar(d, { texto, link, soLink, docs })));
   }
   add('perguntar', 'Perguntar', 'Escrever o que você quer', 'lapis', 'b-ambar', () => acoes.perguntar(texto, d));
 
-  const previa = tipo === 'imagem' ? `${imagens.length} imagem${imagens.length > 1 ? 's' : ''}`
+  const previa = d.digitalizado ? `${d.digitalizado.paginas} página${d.digitalizado.paginas === 1 ? '' : 's'} digitalizada${d.digitalizado.paginas === 1 ? '' : 's'}${d.digitalizado.texto ? ` · “${d.digitalizado.texto.slice(0, 220).replace(/\s+/g, ' ')}…”` : ''}`
+    : tipo === 'imagem' ? `${imagens.length} imagem${imagens.length > 1 ? 's' : ''}`
     : tipo === 'documento' ? docs.map((a) => a.nome).join(', ')
     : tipo === 'link' ? link : texto.slice(0, 280) + (texto.length > 280 ? '…' : '');
   abrirFolha({
-    titulo: d.selecao ? 'Texto selecionado' : 'Recebido de outro app',
+    titulo: d.digitalizado ? 'Documento digitalizado' : d.selecao ? 'Texto selecionado' : 'Recebido de outro app',
     desenhar(el) {
       el.innerHTML = `
         <div class="recebido-previa"><span class="badge ${tipo === 'imagem' ? 'b-rosa' : tipo === 'link' ? 'b-azul' : tipo === 'documento' ? 'b-laranja' : 'b-ouro'}">${ICONES[tipo === 'imagem' ? 'imagem' : tipo === 'documento' ? 'arquivo' : tipo === 'link' ? 'compartilhar' : 'lapis']}</span>
@@ -61,7 +74,8 @@ export function abrirRecebido(d, acoes) {
         const b = e.target.closest('[data-op]');
         if (!b) return;
         const o = opcoes.find((x) => x.id === b.dataset.op);
-        if (!['biblioteca', 'nota'].includes(o.id)) fecharFolha();
+        if (!['biblioteca', 'nota', 'traduzir', 'salvarPdf', 'enviarPdf'].includes(o.id)) fecharFolha();
+        if (o.id === 'traduzir' && (tipo === 'texto' || d.digitalizado?.texto)) fecharFolha();
         o.faz();
       };
     },

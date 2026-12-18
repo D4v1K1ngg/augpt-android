@@ -28,6 +28,8 @@ import * as registro from './registro.js';
 import * as notasMod from './notas.js';
 import { abrirNotas } from './ui/notas.js';
 import { abrirRecebido } from './ui/recebido.js';
+import { abrirTradutor, configurarTradutor } from './ui/tradutor.js';
+import * as ferramentas from './ferramentas.js';
 import { aparelho as infoAparelho } from './aparelho.js';
 import * as bib from './biblioteca.js';
 import { abrirBiblioteca, atualizarBotaoBiblioteca, abrirMenuBiblioteca } from './ui/biblioteca.js';
@@ -107,6 +109,9 @@ $('verAtualizacao').onclick = () => { $('avisoAtualizacao').hidden = true; abrir
 $('fecharAtualizacao').onclick = () => { $('avisoAtualizacao').hidden = true; };
 $('gavetaBiblioteca').onclick = () => { fecharGaveta(); abrirBiblioteca(); };
 if (!sistemaNativo) window.__augptTeste = { receberCompartilhado: (d) => receberCompartilhado(d) };
+estado.enviarPedido = (pedido) => { if (estado.gerando) return aviso('Espere a resposta atual terminar'); entrada.value = ''; enviar(pedido); };
+configurarTradutor({ aoIA: (pedido) => { if (estado.gerando) return aviso('Espere a resposta atual terminar'); entrada.value = ''; enviar(pedido); } });
+$('gavetaTradutor').onclick = () => { fecharGaveta(); abrirTradutor(); };
 $('gavetaNotas').onclick = () => { fecharGaveta(); abrirNotas(); };
 
 $('btnPensar').onclick = () => {
@@ -348,6 +353,9 @@ const ICONE_ACAO = {
   musica: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   app: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
   nota: '<svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h6"/></svg>',
+  lanterna: '<svg viewBox="0 0 24 24"><path d="M8 2h8v5l-2 3v11h-4V10L8 7z"/><path d="M12 13v2"/></svg>',
+  som: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg>',
+  ajustes: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
 };
 
 /** Cartão da ação: mostra o que vai ser feito; só faz depois do "Confirmar". */
@@ -373,6 +381,21 @@ function cartaoAcao(m) {
     return d;
   }
 
+  if (a.tipo === 'permissaoNotif' || a.tipo === 'digitalizar' || a.tipo === 'traducao') {
+    const rot = a.tipo === 'permissaoNotif' ? 'Liberar acesso às notificações' : a.tipo === 'digitalizar' ? 'Abrir o scanner' : 'Abrir no tradutor';
+    d.innerHTML = `<div class="botoes"><button class="botao pequeno" type="button">${rot}</button>${a.tipo === 'traducao' ? '<button class="botao pequeno secundario" data-copiar type="button">Copiar</button>' : ''}</div>`;
+    d.querySelector('.botao').onclick = () => {
+      if (a.tipo === 'permissaoNotif') ferramentas.abrirPermissao('notificacoes');
+      else if (a.tipo === 'digitalizar') digitalizarDocumento();
+      else abrirTradutor(a.original, a.para);
+    };
+    d.querySelector('[data-copiar]')?.addEventListener('click', async () => {
+      const t = String(m.content || '').replace(/\n\n— tradução offline.*$/s, '');
+      await navigator.clipboard?.writeText(t).catch(() => {});
+      aviso('Tradução copiada');
+    });
+    return d;
+  }
   if (a.tipo === 'abrirNotas') {
     d.innerHTML = '<div class="botoes"><button class="botao pequeno secundario" type="button">Abrir notas</button></div>';
     d.querySelector('button').onclick = () => abrirNotas();
@@ -407,11 +430,12 @@ function cartaoAcao(m) {
     ${feito ? '<p class="acao-estado ok">Feito ✓</p>' : cancelado ? '<p class="acao-estado">Cancelado</p>' : `<div class="botoes">
       ${a.nativo ? '<button class="botao pequeno" data-a="ok" type="button">Confirmar</button>' : ''}
       <button class="botao pequeno secundario" data-a="nao" type="button">Cancelar</button>
-      ${/permissão/i.test(a.aviso || '') ? '<button class="botao pequeno secundario" data-a="ajustes" type="button">Permitir</button>' : ''}</div>`}`;
+      ${a.permissao ? '<button class="botao pequeno secundario" data-a="permissao" type="button">Permitir</button>' : /permissão/i.test(a.aviso || '') ? '<button class="botao pequeno secundario" data-a="ajustes" type="button">Permitir</button>' : ''}</div>`}`;
   d.onclick = async (e) => {
     const b = e.target.closest('[data-a]');
     if (!b) return;
     if (b.dataset.a === 'ajustes') return abrirAjustes('integracoes');
+    if (b.dataset.a === 'permissao') return ferramentas.abrirPermissao(a.permissao);
     if (b.dataset.a === 'nao') { a.estado = 'cancelado'; salvar(); d.replaceWith(cartaoAcao(m)); return; }
     const params = { ...a.nativo };
     const marcado = d.querySelector('.acao-escolhas input:checked');
@@ -426,6 +450,8 @@ function cartaoAcao(m) {
     try {
       await acoes.executar(params);
       a.estado = 'feito';
+      a.aviso = '';
+      a.permissao = '';
       salvar();
       d.replaceWith(cartaoAcao(m));
     } catch (er) {
@@ -581,6 +607,7 @@ $('menuAnexo').onclick = async (e) => {
   $('menuAnexo').hidden = true;
   if (tipo === 'colar') return colarAreaTransferencia();
   if (tipo === 'gravar') return gravarAnexo();
+  if (tipo === 'digitalizar') return digitalizarDocumento();
   const arquivos = await anexos.escolher(tipo);
   for (const f of arquivos) {
     if (pendentes.length >= 6) { aviso('No máximo 6 anexos por mensagem'); break; }
@@ -1167,9 +1194,24 @@ async function abrirTelaPedida(d) {
   }
 }
 
+/** Scanner de documentos: depois de digitalizar, a mesma folha do compartilhamento (com PDF). */
+async function digitalizarDocumento() {
+  try {
+    const r = await ferramentas.digitalizar();
+    if (!r.texto?.trim()) aviso('Não achei texto nas páginas (só o PDF ficou pronto)', 4000);
+    receberCompartilhado({
+      arquivos: r.texto?.trim() ? [{ caminho: r.txt, nome: `${r.nome}.txt`, mime: 'text/plain' }] : [],
+      texto: r.texto?.trim() ? '' : r.nome,
+      digitalizado: { pdf: r.pdf, nome: r.nome, paginas: r.paginas, texto: r.texto || '' },
+    });
+  } catch (e) {
+    if (!/cancel/i.test(e.message || '')) aviso(e.message, 5000);
+  }
+}
+
 /** Algo chegou de outro app (compartilhar ou texto selecionado): abre a folha com o que fazer. */
 async function receberCompartilhado(d) {
-  if (!d || (!d.texto && !d.arquivos?.length)) return;
+  if (!d || (!d.texto && !d.arquivos?.length && !d.digitalizado)) return;
   if (folhaAberta()) fecharFolha();
   abrirRecebido(d, {
     // "Perguntar": coloca na caixa para o usuário escrever o pedido
