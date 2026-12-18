@@ -63,14 +63,29 @@ import java.util.Locale
  *  - tradutor offline (ML Kit Translation + identificação do idioma);
  *  - resumo de notificações (NotificationListenerService, só com permissão do usuário; tudo fica no aparelho).
  */
-@CapacitorPlugin(name = "AuGPTFerramentas")
+@CapacitorPlugin(
+    name = "AuGPTFerramentas",
+    permissions = [
+        com.getcapacitor.annotation.Permission(alias = "fotos", strings = [android.Manifest.permission.READ_MEDIA_IMAGES]),
+        com.getcapacitor.annotation.Permission(alias = "fotosAntigo", strings = [android.Manifest.permission.READ_EXTERNAL_STORAGE]),
+    ],
+)
 class AuGPTFerramentas : Plugin() {
 
     private val escopo = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var scanner: ActivityResultLauncher<IntentSenderRequest>? = null
     private var chamadaScanner: PluginCall? = null
 
+    private var seletorVideo: ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest>? = null
+    private var chamadaVideo: PluginCall? = null
+
     override fun load() {
+        seletorVideo = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            val call = chamadaVideo ?: return@registerForActivityResult
+            chamadaVideo = null
+            if (uri == null) return@registerForActivityResult call.reject("cancelado")
+            escopo.launch { prepararVideo(call, uri) }
+        }
         scanner = activity.registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
             val call = chamadaScanner ?: return@registerForActivityResult
             chamadaScanner = null
@@ -364,6 +379,193 @@ class AuGPTFerramentas : Plugin() {
         RemoteModelManager.getInstance().deleteDownloadedModel(TranslateRemoteModel.Builder(l).build())
             .addOnSuccessListener { call.resolve() }
             .addOnFailureListener { e -> call.reject(e.message ?: "erro") }
+    }
+
+    /* ------------------------------ galeria por sentido (MobileCLIP) ------------------------------ */
+
+    private val galeria by lazy { Galeria(context) }
+    private var clipGaleria: Clip? = null
+    private fun aliasFotos() = if (Build.VERSION.SDK_INT >= 33) "fotos" else "fotosAntigo"
+    private fun temFotos() = getPermissionState(aliasFotos()) == com.getcapacitor.PermissionState.GRANTED ||
+        (Build.VERSION.SDK_INT >= 34 && androidx.core.content.ContextCompat.checkSelfPermission(context, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED") == android.content.pm.PackageManager.PERMISSION_GRANTED)
+
+    @PluginMethod
+    fun galeriaEstado(call: PluginCall) {
+        call.resolve(JSObject().put("permitido", temFotos()).put("indexadas", galeria.quantidade).put("trabalhando", galeria.trabalhando))
+    }
+
+    @PluginMethod
+    fun galeriaPermissao(call: PluginCall) {
+        if (temFotos()) return galeriaEstado(call)
+        requestPermissionForAlias(aliasFotos(), call, "retornoFotos")
+    }
+
+    @com.getcapacitor.annotation.PermissionCallback
+    private fun retornoFotos(call: PluginCall) = galeriaEstado(call)
+
+    private fun clipPronto(): Clip {
+        val c = clipGaleria ?: Clip(File(context.getExternalFilesDir(null), "visao/mobileclip")).also { clipGaleria = it }
+        c.carregar(4)
+        return c
+    }
+
+    /** Indexa as fotos que faltam, em segundo plano. Eventos "galeriaProgresso" { feitas, total, fim }. */
+    @PluginMethod
+    fun galeriaIndexar(call: PluginCall) {
+        if (!temFotos()) return call.reject("sem permissão para ver as fotos")
+        if (galeria.trabalhando) return call.resolve(JSObject().put("jaRodando", true))
+        call.resolve()
+        escopo.launch {
+            try {
+                galeria.indexar(clipPronto()) { f, t -> notifyListeners("galeriaProgresso", JSObject().put("feitas", f).put("total", t)) }
+                notifyListeners("galeriaProgresso", JSObject().put("feitas", galeria.quantidade).put("fim", true))
+            } catch (t: Throwable) {
+                notifyListeners("galeriaProgresso", JSObject().put("erro", t.message ?: t.toString()).put("fim", true))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun galeriaParar(call: PluginCall) {
+        galeria.cancelar = true
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun galeriaApagar(call: PluginCall) {
+        galeria.cancelar = true
+        galeria.apagar()
+        call.resolve()
+    }
+
+    /** { ids: [tokens do CLIP], k } → { fotos: [{ id, data, nota, miniatura }] } */
+    @PluginMethod
+    fun galeriaBuscar(call: PluginCall) {
+        val a = call.getArray("ids") ?: return call.reject("sem texto")
+        val ids = LongArray(a.length()) { a.getLong(it) }
+        val k = call.getInt("k", 24) ?: 24
+        escopo.launch {
+            try {
+                val v = clipPronto().vetorTexto(ids)
+                val r = JSArray()
+                for ((id, data, nota) in galeria.buscar(v, k)) {
+                    val mini = galeria.miniaturaEmArquivo(id) ?: continue
+                    r.put(JSObject().put("id", id).put("data", data).put("nota", nota.toDouble()).put("miniatura", mini.absolutePath))
+                }
+                call.resolve(JSObject().put("fotos", r))
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    /** Abre a foto no app de galeria do celular. */
+    @PluginMethod
+    fun galeriaAbrir(call: PluginCall) {
+        val id = call.data.optLong("id", -1)
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(galeria.uri(id), "image/*").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            call.resolve()
+        } catch (t: Throwable) {
+            call.reject(t.message ?: "não abriu")
+        }
+    }
+
+    /** Copia a foto para anexar no chat. */
+    @PluginMethod
+    fun galeriaCopiar(call: PluginCall) {
+        val id = call.data.optLong("id", -1)
+        escopo.launch {
+            val f = galeria.copiaParaAnexo(id)
+            if (f == null) call.reject("não consegui copiar a foto") else call.resolve(JSObject().put("caminho", f.absolutePath).put("nome", f.name))
+        }
+    }
+
+    /* ------------------------------ vídeo ------------------------------ */
+
+    /** Escolhe um vídeo e prepara: quadros em grades 2x2 (com o tempo) + o áudio em pedaços de 30 s. */
+    @PluginMethod
+    fun videoEscolher(call: PluginCall) {
+        chamadaVideo = call
+        seletorVideo?.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) ?: call.reject("indisponível")
+    }
+
+    private fun prepararVideo(call: PluginCall, uri: Uri) {
+        val id = "v${System.currentTimeMillis()}"
+        val pasta = File(context.filesDir, "anexos/$id").apply { mkdirs() }
+        try {
+            notifyListeners("videoEstado", JSObject().put("texto", "Copiando o vídeo…"))
+            val copia = File(context.cacheDir, "$id.mp4")
+            context.contentResolver.openInputStream(uri)?.use { inp -> copia.outputStream().use { inp.copyTo(it) } }
+            val nome = try {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            } catch (_: Throwable) { null } ?: "vídeo.mp4"
+            val mmr = android.media.MediaMetadataRetriever()
+            mmr.setDataSource(copia.absolutePath)
+            val duracaoMs = mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            // até 8 quadros (2 grades de 4); vídeos curtos, 1 a cada ~2 s
+            val n = when {
+                duracaoMs <= 4000 -> 4
+                else -> 8
+            }
+            notifyListeners("videoEstado", JSObject().put("texto", "Tirando os quadros…"))
+            val quadros = (0 until n).mapNotNull { i ->
+                val t = (duracaoMs * (i + 0.5) / n).toLong()
+                val b = try {
+                    if (Build.VERSION.SDK_INT >= 27) mmr.getScaledFrameAtTime(t * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 640, 640)
+                    else mmr.getFrameAtTime(t * 1000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                } catch (_: Throwable) { null }
+                b?.let { t to it }
+            }
+            mmr.release()
+            val grades = JSArray()
+            quadros.chunked(4).forEachIndexed { g, grupo ->
+                val f = File(pasta, "grade-$g.jpg")
+                grade(grupo).let { bmp -> f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, it) }; bmp.recycle() }
+                grades.put(f.absolutePath)
+            }
+            quadros.forEach { it.second.recycle() }
+            notifyListeners("videoEstado", JSObject().put("texto", "Separando o áudio…"))
+            val pedacos = JSArray()
+            var duracaoAudio = 0.0
+            try {
+                val (partes, d) = Audio.converter(copia, File(pasta, "audio"), 30)
+                partes.forEach { pedacos.put(it.absolutePath) }
+                duracaoAudio = d
+            } catch (_: Throwable) { /* vídeo sem áudio */ }
+            copia.delete()
+            call.resolve(
+                JSObject().put("id", id).put("nome", nome).put("duracao", duracaoMs / 1000.0)
+                    .put("grades", grades).put("quadros", quadros.size).put("pedacos", pedacos).put("duracaoAudio", duracaoAudio),
+            )
+        } catch (t: Throwable) {
+            call.reject("Não consegui ler o vídeo: ${t.message}")
+        }
+    }
+
+    /** Junta 4 quadros numa grade 2x2 com o tempo de cada um no canto. */
+    private fun grade(grupo: List<Pair<Long, android.graphics.Bitmap>>): android.graphics.Bitmap {
+        val lado = 560
+        val out = android.graphics.Bitmap.createBitmap(lado * 2, lado * 2, android.graphics.Bitmap.Config.ARGB_8888)
+        val cv = android.graphics.Canvas(out)
+        cv.drawColor(android.graphics.Color.BLACK)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        val txt = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE; textSize = 34f; isFakeBoldText = true }
+        val fundo = android.graphics.Paint().apply { color = android.graphics.Color.argb(170, 0, 0, 0) }
+        grupo.forEachIndexed { i, (t, b) ->
+            val x = (i % 2) * lado
+            val y = (i / 2) * lado
+            val k = minOf(lado.toFloat() / b.width, lado.toFloat() / b.height)
+            val w = b.width * k
+            val h = b.height * k
+            val dst = android.graphics.RectF(x + (lado - w) / 2, y + (lado - h) / 2, x + (lado + w) / 2, y + (lado + h) / 2)
+            cv.drawBitmap(b, null, dst, p)
+            val s = t / 1000
+            val rot = "%d:%02d".format(s / 60, s % 60)
+            cv.drawRect(x + 8f, y + 8f, x + 20f + txt.measureText(rot), y + 52f, fundo)
+            cv.drawText(rot, x + 14f, y + 42f, txt)
+        }
+        return out
     }
 
     /* ------------------------------ notificações ------------------------------ */
