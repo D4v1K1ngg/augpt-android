@@ -10,7 +10,7 @@ import * as motor from '../motor.js';
 import * as dl from '../downloads.js';
 import { aparelho, avaliar, recomendar, ROTULO_NIVEL, memoriaNecessaria } from '../aparelho.js';
 import { PROFUNDIDADE } from '../agente.js';
-import { falar } from '../voz.js';
+import { falar, motorUsado, erroVoz } from '../voz.js';
 import * as sx from '../searxng.js';
 import * as supertonic from '../supertonic.js';
 import * as embeddings from '../embeddings.js';
@@ -350,6 +350,7 @@ const paginaVoz = {
       ${tem && cfg.motorVoz === 'supertonic' ? campo('Voz', 'Masculina 2 e Feminina 2 baixam na primeira vez (~290 KB)', segmentado('vozSupertonic', Object.entries(supertonic.VOZES).map(([k, v]) => [k, v.nome]), cfg.vozSupertonic)) : ''}
       ${campo('Velocidade', `<span id="velTxt">${cfg.velocidadeVoz.toFixed(2)}×</span> sobre a velocidade aprovada de cada voz`, `<input id="vel" type="range" min="0.8" max="1.3" step="0.05" value="${cfg.velocidadeVoz}">`)}
       <button class="botao pequeno secundario" id="testarVoz" type="button">${ICONES.falar} Ouvir um teste</button>
+      <p class="sx-nota" id="vozMedida"></p>
       <h3>Leitura e ditado</h3>
       ${campo('Ler respostas em voz alta', '"Quando falo" = só se a pergunta foi por voz', segmentado('lerRespostas', [['nunca', 'Nunca'], ['voz', 'Quando falo'], ['sempre', 'Sempre']], cfg.lerRespostas))}
       ${campo('Enviar ao terminar de falar', 'Desligado: o texto ditado fica na caixa para você revisar', chave('chEnviar', cfg.enviarAoFalar))}
@@ -364,8 +365,14 @@ const paginaVoz = {
     $('testarVoz').onclick = async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
-      try { await falar('Olá, Davi! Esta é a voz que vai ler as respostas do AuGPT. Gostou?', { velocidade: cfg.velocidadeVoz }); }
-      catch (er) { aviso(er.message, 4000); }
+      $('vozMedida').textContent = 'Gerando…';
+      try {
+        await falar('Olá, Davi! Esta é a voz que vai ler as respostas do AuGPT. O Galaxy S26 Ultra custa R$ 6.999,90 e chega dia 15/01, às 14h30. Gostou de como ficou?', { velocidade: cfg.velocidadeVoz });
+        const m = supertonic.medida();
+        $('vozMedida').textContent = motorUsado() === 'supertonic'
+          ? (m ? `Voz do AuGPT · gerou a fala ${m.rtf < 1 ? `${(1 / m.rtf).toFixed(1).replace('.', ',')}× mais rápido que o tempo real` : `${m.rtf.toFixed(1).replace('.', ',')}× mais devagar que o tempo real (o app junta áudio antes de tocar para não travar)`}` : 'Voz do AuGPT')
+          : `Usou a voz do Android${erroVoz() ? ` — a do AuGPT falhou: ${erroVoz()}` : ''}`;
+      } catch (er) { aviso(er.message, 4000); $('vozMedida').textContent = er.message; }
       b.disabled = false;
     };
     $('vozInstalar')?.addEventListener('click', async () => {

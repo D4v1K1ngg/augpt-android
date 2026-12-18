@@ -194,6 +194,9 @@ export function textoDoModelo(texto, idioma = 'pt') {
 /* ------------------------------ falar ------------------------------ */
 
 let seq = 0;
+let ultimaMedida = null;
+/** Quanto tempo a geração levou por segundo de fala (rtf < 1 = mais rápido que a fala). */
+export const medida = () => ultimaMedida;
 let fimAtual = null;
 let ouvinte = null;
 
@@ -215,6 +218,7 @@ export async function falar(markdown, { voz = 'M1', velocidade = 1, resumo = fal
   const vel = (VOZES[voz] || VOZES.M1).velocidade * Math.min(1.3, Math.max(0.8, Number(velocidade) || 1));
   ouvinte ||= await Nativo.addListener('vozEstado', (d) => {
     if (d.estado === 'erro') console.warn('[supertonic]', d.erro);
+    if (d.rtf > 0) ultimaMedida = { rtf: d.rtf, quando: Date.now() };
     if ((d.estado === 'fim' || d.estado === 'erro') && fimAtual?.id === d.id) { fimAtual.ok(d.erro); fimAtual = null; }
     if (d.estado === 'parado' && fimAtual?.id === d.id) { fimAtual.ok(); fimAtual = null; }
   });

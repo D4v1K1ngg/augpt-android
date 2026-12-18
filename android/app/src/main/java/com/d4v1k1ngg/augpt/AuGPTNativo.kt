@@ -633,7 +633,7 @@ class AuGPTNativo : Plugin() {
             try {
                 val v = voz ?: Supertonic(pastaVoz()).also { voz = it }
                 val t0 = System.currentTimeMillis()
-                v.carregar(call.getInt("threads", 4) ?: 4)
+                v.carregar(threadsVoz())
                 call.resolve(JSObject().put("ms", System.currentTimeMillis() - t0))
             } catch (t: Throwable) {
                 voz = null
@@ -662,14 +662,18 @@ class AuGPTNativo : Plugin() {
         fala = escopo.launch {
             val v = voz ?: Supertonic(pastaVoz()).also { voz = it }
             try {
-                v.carregar(4)
-                val fila = Channel<FloatArray>(2)
+                v.carregar(threadsVoz())
                 val track = Supertonic.novoAudioTrack(v.taxaDeAmostragem)
                 faixa = track
+                val taxa = v.taxaDeAmostragem.toDouble()
+                val pronto = ArrayList<FloatArray>()
+                val fila = Channel<FloatArray>(Channel.UNLIMITED)
+                var tocando = false
+                var gerado = 0.0 // segundos de áudio gerados
+                var gasto = 0.0 // segundos gastos gerando
                 val tocador = launch {
-                    track.play()
                     for (pcm in fila) {
-                        // sem bloquear: assim o "parar" interrompe na hora
+                        if (!tocando) { track.play(); tocando = true }
                         var feito = 0
                         while (feito < pcm.size && isActive) {
                             val n = track.write(pcm, feito, pcm.size - feito, android.media.AudioTrack.WRITE_NON_BLOCKING)
@@ -680,17 +684,41 @@ class AuGPTNativo : Plugin() {
                         if (!isActive) break
                     }
                 }
+                // quanto falta gerar (estimado pelas letras) — para decidir quanto juntar antes de tocar
+                val letras = lista.map { it.size.toDouble() }
+                val totalLetras = letras.sum()
+                var letrasFeitas = 0.0
+                var soltou = false
                 for ((i, ids) in lista.withIndex()) {
                     if (!isActive) break
+                    val t0 = System.nanoTime()
                     val pcm = v.sintetizar(ids, nome, velocidade)
-                    if (i == 0) notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "falando"))
-                    if (pcm.isNotEmpty()) fila.send(pcm)
+                    gasto += (System.nanoTime() - t0) / 1e9
+                    gerado += pcm.size / taxa
+                    letrasFeitas += letras[i]
+                    if (i == 0) notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "falando").put("rtf", if (gerado > 0) gasto / gerado else 0.0))
+                    if (pcm.isEmpty()) continue
+                    if (soltou) { fila.send(pcm); continue }
+                    pronto.add(pcm)
+                    // celular mais lento que a fala: junta áudio suficiente para não parar no meio.
+                    // Toca quando o que já está pronto cobre o tempo que falta gerar o resto.
+                    val rtf = if (gerado > 0) gasto / gerado else 1.0
+                    val faltaLetras = totalLetras - letrasFeitas
+                    val faltaAudio = if (letrasFeitas > 0) gerado * faltaLetras / letrasFeitas else 0.0
+                    val faltaGerar = faltaAudio * rtf
+                    // pronto (gerado) ≥ tempo extra que o resto leva para gerar além de tocar (faltaGerar − faltaAudio)
+                    if (gerado >= faltaGerar - faltaAudio + 0.3 || faltaLetras <= 0) {
+                        pronto.forEach { fila.send(it) }
+                        pronto.clear()
+                        soltou = true
+                    }
                 }
+                pronto.forEach { fila.send(it) }
                 fila.close()
                 tocador.join()
                 // espera o que ainda está no buffer do AudioTrack terminar de tocar
                 kotlinx.coroutines.delay(350)
-                notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "fim"))
+                notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "fim").put("rtf", if (gerado > 0) gasto / gerado else 0.0))
             } catch (c: CancellationException) {
                 notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "fim"))
             } catch (t: Throwable) {
@@ -702,6 +730,9 @@ class AuGPTNativo : Plugin() {
             }
         }
     }
+
+    /** Núcleos para a voz: até 6 (os grandes do processador); mais que isso disputa com a interface. */
+    private fun threadsVoz() = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
 
     private fun pararFala() {
         val tinha = fala?.isActive == true

@@ -90,6 +90,11 @@ export function falavel(md) {
 }
 
 let falando = 0; // muda a cada fala nova, para cancelar a anterior
+let ultimoMotor = '';
+let ultimoErroVoz = '';
+export const erroVoz = () => ultimoErroVoz;
+/** Qual voz falou por último: 'supertonic' ou 'android' (se o Supertonic falhou, cai na do Android). */
+export const motorUsado = () => ultimoMotor;
 
 /**
  * Fala uma resposta. Com a voz do AuGPT (Supertonic) instalada e escolhida, usa ela; senão, a voz do Android.
@@ -100,12 +105,15 @@ export async function falar(texto, { velocidade = 1.0, resumo = false } = {}) {
   await calar(false);
   if (cfg.motorVoz === 'supertonic' && nativo && (await supertonic.instalada())) {
     try {
+      ultimoMotor = 'supertonic';
       return await supertonic.falar(texto, { voz: cfg.vozSupertonic, velocidade, resumo });
     } catch (e) {
       console.warn('[voz] Supertonic falhou, usando a voz do Android', e);
+      ultimoErroVoz = e.message || String(e);
       if (minha !== falando) return;
     }
   }
+  ultimoMotor = 'android';
   const limpo = falavel(resumo ? supertonic.textoCorrido(texto, 450) : texto);
   if (!limpo) return;
   // o TTS do Android aceita até ~4000 caracteres por vez: fala em pedaços de frases
