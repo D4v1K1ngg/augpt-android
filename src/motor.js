@@ -147,16 +147,32 @@ export function conversar(mensagens, opcoes = {}) {
   return tarefa;
 }
 
+let ultimaGeracao = 0;
+/**
+ * Aquece a GPU antes da primeira pergunta depois de um tempo parado: nas execuções, a 1ª chamada lia a ~300 tok/s
+ * e as seguintes a ~1100. Uma geração de 1 token ao tocar na caixa de texto deixa o clock alto e os kernels prontos.
+ */
+export function aquecer() {
+  if (!carregado || carregado.motor !== 'litert' || performance.now() - ultimaGeracao < 25000 || ocupado) return;
+  ultimaGeracao = performance.now();
+  fila = fila.then(() => gerar([{ role: 'system', content: 'Responda só "ok".' }, { role: 'user', content: 'oi' }], { maxTokens: 1, temperatura: 0 })).catch(() => {});
+}
+let ocupado = false;
+
 /** Gera e anota a chamada na execução em andamento (Ajustes → Execuções). */
 async function gerarRegistrando(mensagens, opcoes) {
   const t0 = performance.now();
+  ocupado = true;
   try {
     const r = await gerar(mensagens, opcoes);
+    ultimaGeracao = performance.now();
     registro.chamada({ mensagens, opcoes, resultado: r, duracaoMs: performance.now() - t0 });
     return r;
   } catch (e) {
     registro.chamada({ mensagens, opcoes, resultado: null, duracaoMs: performance.now() - t0, erro: e });
     throw e;
+  } finally {
+    ocupado = false;
   }
 }
 
@@ -174,9 +190,10 @@ async function gerar(mensagens, opcoes = {}) {
 
 let seqLitert = 0;
 /** Gemma 4 pelo LiteRT-LM: o sistema vira systemInstruction, o meio vira histórico e a última mensagem é enviada. */
-async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, aoPensamento, imagens = [], audios = [], pensar = false, amostra = {} } = {}) {
+async function gerarLitert(mensagens, { maxTokens = 1024, temperatura = 0.6, aoToken, aoPensamento, imagens = [], audios = [], pensar = false, amostra = {}, dicaPensar = '' } = {}) {
   const id = `g${++seqLitert}`;
-  const sistema = mensagens.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  let sistema = mensagens.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
+  if (pensar && dicaPensar) sistema += `\n\n${dicaPensar}`;
   const resto = mensagens.filter((m) => m.role !== 'system');
   const ultima = resto.pop();
   // o Gemma espera alternância usuário/modelo: junta mensagens seguidas do mesmo papel

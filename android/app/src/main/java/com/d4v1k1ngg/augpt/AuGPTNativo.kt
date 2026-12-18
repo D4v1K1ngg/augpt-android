@@ -334,7 +334,7 @@ class AuGPTNativo : Plugin() {
             try {
                 val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
                 val t0 = System.currentTimeMillis()
-                e.carregar(call.getInt("threads", 4) ?: 4)
+                e.carregar(threadsEmbed())
                 call.resolve(JSObject().put("ms", System.currentTimeMillis() - t0))
             } catch (t: Throwable) {
                 embed = null
@@ -345,6 +345,9 @@ class AuGPTNativo : Plugin() {
 
     /** { consulta: [ids], textos: [[ids], ...] } → { notas: [cosseno, ...] } */
     @PluginMethod
+    /** Núcleos para o EmbeddingGemma: todos menos 2 (para a interface e o áudio), até 6. */
+    private fun threadsEmbed() = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
+
     fun embedPontuar(call: PluginCall) {
         val consulta = call.getArray("consulta") ?: return call.reject("sem consulta")
         val textos = call.getArray("textos") ?: return call.reject("sem textos")
@@ -353,7 +356,7 @@ class AuGPTNativo : Plugin() {
         escopo.launch {
             try {
                 val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
-                e.carregar(4)
+                e.carregar(threadsEmbed())
                 val t0 = System.currentTimeMillis()
                 val notas = e.pontuar(q, lista)
                 val arr = com.getcapacitor.JSArray()
@@ -381,7 +384,7 @@ class AuGPTNativo : Plugin() {
         escopo.launch {
             try {
                 val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
-                e.carregar(4)
+                e.carregar(threadsEmbed())
                 val vets = ArrayList<FloatArray>(lista.size)
                 // lotes de tamanhos parecidos; a ordem original é mantida no índice
                 val ordem = lista.indices.sortedBy { lista[it].size }
@@ -409,7 +412,7 @@ class AuGPTNativo : Plugin() {
         escopo.launch {
             try {
                 val e = embed ?: Embeddings(pastaEmbed()).also { embed = it }
-                e.carregar(4)
+                e.carregar(threadsEmbed())
                 val v = e.vetores(listOf(q))[0]
                 val arr = com.getcapacitor.JSArray()
                 for (a in biblioteca.buscar(cats, v, k)) arr.put(JSObject().put("cat", a.cat).put("doc", a.doc).put("i", a.i).put("nota", a.nota.toDouble()))

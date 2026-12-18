@@ -31,6 +31,31 @@ const html = (t) => new DOMParser().parseFromString(t, 'text/html');
 const limpo = (s) => String(s || '').replace(/\s+/g, ' ').trim();
 export const dominio = (u) => { try { return new URL(u).hostname.replace(/^www\.|^m\.|^old\./, ''); } catch { return ''; } };
 
+/* ------------------------------ sites que não abrem ------------------------------ */
+
+// Sites que sempre falham aqui (montados por JavaScript, bloqueiam robôs): Mercado Livre, AliExpress, iemranking…
+// O app lembra quantas vezes cada site abriu ou falhou e deixa os que só falham para o fim da fila.
+const CHAVE_SITES = 'augpt.sites';
+let sites = null;
+function memoriaSites() {
+  if (sites) return sites;
+  try { sites = JSON.parse(localStorage.getItem(CHAVE_SITES) || '{}'); } catch { sites = {}; }
+  return sites;
+}
+function anotarSite(site, ok) {
+  const m = memoriaSites();
+  const v = m[site] || (m[site] = [0, 0]);
+  v[ok ? 0 : 1] = Math.min(50, v[ok ? 0 : 1] + 1);
+  try { localStorage.setItem(CHAVE_SITES, JSON.stringify(m)); } catch { /* sem espaço: só não lembra */ }
+}
+/** Quanto tirar da nota de um site pelo histórico (0 se abre bem). */
+function penalidadeSite(site) {
+  const [ok, falha] = memoriaSites()[site] || [0, 0];
+  if (falha >= 2 && ok === 0) return 8;
+  if (falha >= ok * 3 + 2) return 4;
+  return 0;
+}
+
 /* ------------------------------ buscadores ------------------------------ */
 
 function linkDdg(href) {
@@ -188,7 +213,9 @@ export function escolher(listas, quantas, { tipo = 'livre', excluir = new Set() 
   const porSite = new Map();
   const candidatos = [];
   for (const lista of listas) {
-    for (const r of lista) {
+    for (const r0 of lista) {
+      // redditmedia.com é o mesmo tópico do Reddit, servido de outro jeito: lê pelo Reddit
+      const r = /^https?:\/\/(www\.)?redditmedia\.com\//.test(r0.url) ? { ...r0, url: r0.url.replace(/^https?:\/\/(www\.)?redditmedia\.com/, 'https://www.reddit.com') } : r0;
       const chave = r.url.replace(/#.*$/, '').replace(/\/$/, '');
       const site = dominio(r.url);
       if (!site || FORA.test(site) || /\.pdf($|\?)/i.test(r.url) || vistos.has(chave) || excluir.has(chave)) continue;
@@ -205,6 +232,7 @@ export function escolher(listas, quantas, { tipo = 'livre', excluir = new Set() 
         if (anoVelho.test(r.titulo)) nota -= 3;
       }
       if (tipo === 'explicacao' && /wikipedia|britannica|\.edu|\.gov/i.test(site)) nota += 3;
+      nota -= penalidadeSite(site);
       candidatos.push({ ...r, site, nota });
     }
   }
@@ -267,10 +295,8 @@ function dataDaPagina(doc) {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : '';
 }
 
-async function lerReddit(url) {
-  const base = url.split(/[?#]/)[0].replace(/\/$/, '');
-  const r = await http(`${base}.json?limit=60&sort=top&raw_json=1`, { json: true });
-  const dados = JSON.parse(r.texto);
+function redditDeJson(texto, url) {
+  const dados = JSON.parse(texto);
   const post = dados?.[0]?.data?.children?.[0]?.data || {};
   const comentarios = (dados?.[1]?.data?.children || [])
     .filter((c) => c.kind === 't1' && c.data?.body && !/^\[(deleted|removed)\]$/.test(c.data.body))
@@ -281,8 +307,47 @@ async function lerReddit(url) {
     `Tópico em r/${post.subreddit || '?'}: ${limpo(post.title)}. ${limpo(post.selftext).slice(0, 700)}`,
     ...comentarios.map((c) => `Comentário (${c.votos} votos): ${c.texto}`),
   ].filter((t) => t.length > 20);
+  if (trechos.length < 2 && !post.title) throw new Error('reddit vazio');
   const data = post.created_utc ? new Date(post.created_utc * 1000).toISOString().slice(0, 10) : '';
   return { titulo: limpo(post.title) || url, trechos, data };
+}
+
+/** old.reddit.com vem montado no servidor (sem JavaScript): post e comentários direto do HTML. */
+function redditDeHtml(texto, url) {
+  const doc = html(texto);
+  const titulo = limpo(doc.querySelector('.thing.link a.title, a.title')?.textContent);
+  const corpo = limpo(doc.querySelector('.thing.link .usertext-body .md')?.textContent);
+  const comentarios = [...doc.querySelectorAll('.commentarea .thing.comment')]
+    .map((c) => ({ votos: parseInt(c.querySelector('.score.unvoted')?.getAttribute('title') || c.getAttribute('data-score') || '0', 10) || 0, texto: limpo(c.querySelector(':scope > .entry .md')?.textContent).slice(0, 600) }))
+    .filter((c) => c.texto.length > 20)
+    .sort((a, b) => b.votos - a.votos)
+    .slice(0, 20);
+  if (!titulo && !comentarios.length) throw new Error('reddit sem texto');
+  const sub = /\/r\/([^/]+)/.exec(url)?.[1] || '?';
+  return {
+    titulo: titulo || url,
+    trechos: [`Tópico em r/${sub}: ${titulo}. ${corpo.slice(0, 700)}`, ...comentarios.map((c) => `Comentário (${c.votos} votos): ${c.texto}`)].filter((t) => t.length > 20),
+    data: (/(\d{4}-\d{2}-\d{2})/.exec(doc.querySelector('.thing.link time')?.getAttribute('datetime') || '') || [])[1] || '',
+  };
+}
+
+/** Reddit: API .json (www e old) e, se bloquear, o HTML do old.reddit. */
+async function lerReddit(url) {
+  const caminho = new URL(url.split(/[?#]/)[0]).pathname.replace(/\/$/, '');
+  const tentativas = [
+    async () => redditDeJson((await http(`https://www.reddit.com${caminho}.json?limit=60&sort=top&raw_json=1`, { json: true, timeout: 8000 })).texto, url),
+    async () => redditDeJson((await http(`https://old.reddit.com${caminho}.json?limit=60&sort=top&raw_json=1`, { json: true, timeout: 8000 })).texto, url),
+    async () => {
+      const r = await http(`https://old.reddit.com${caminho}/?sort=top&limit=60`, { timeout: 8000 });
+      if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
+      return redditDeHtml(r.texto, url);
+    },
+  ];
+  let erro;
+  for (const t of tentativas) {
+    try { return await t(); } catch (e) { erro = e; }
+  }
+  throw erro || new Error('reddit bloqueado');
 }
 
 function extrair(doc) {
@@ -307,7 +372,18 @@ function extrair(doc) {
  * (EmbeddingGemma) ou pelas palavras.
  */
 export async function ler(resultado) {
-  if (resultado.site === 'reddit.com' && /\/comments\//.test(resultado.url)) {
+  try {
+    const p = await lerPagina(resultado);
+    anotarSite(resultado.site || dominio(resultado.url), true);
+    return p;
+  } catch (e) {
+    anotarSite(resultado.site || dominio(resultado.url), false);
+    throw e;
+  }
+}
+
+async function lerPagina(resultado) {
+  if (/(^|\.)reddit\.com$/.test(dominio(resultado.url)) && /\/comments\//.test(resultado.url)) {
     try { return await lerReddit(resultado.url); } catch { /* cai na leitura normal */ }
   }
   const r = await http(resultado.url);

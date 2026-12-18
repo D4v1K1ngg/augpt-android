@@ -32,7 +32,7 @@ const sem = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u03
 const MESES = 'janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro';
 const NOVIDADE = new RegExp(`\\b(novidades?|lancament\\w*|lanca(r|ra|m)?|vai (sair|lancar|chegar|ter|vir)|vao (sair|chegar|lancar)|quando (sai|chega|lanca|vai)|proxim[oa]s?|futur\\w*|em breve|roadmap|patch\\w*|atualizac\\w*|update\\w*|noticias?|hoje|ontem|essa semana|esta semana|este mes|esse mes|${MESES}|anunci\\w*|rumor\\w*|vazament\\w*|leaks?|temporada|season|evento|202\\d)\\b`);
 const EXPLICACAO = /^(por que|porque|pq|como funciona|como funcionam|o que (e|sao|significa)|quem (e|foi)|explique|explica|me explica|qual a diferenca entre|diferenca entre|para que serve|pra que serve|de onde vem)\b|\b(como funciona|o que significa|para que serve)\b/;
-const ESCOLHA = /\b(melhor(es)?(?! (forma|maneira|jeito|modo|hora)\b)|top \d+|qual (comprar|escolher|pegar)|recomend\w*|indica\w*|compar\w*|versus|vs|vale (mais )?a pena|qual (e )?(o |a )?melhor|custo ?beneficio|preco|precos|quanto custa|onde comprar|ficha tecnica|especificac\w+)\b/;
+const ESCOLHA = /\b(melhor(es)?(?! (forma|maneira|jeito|modo|hora)\b)|top \d+|qual (comprar|escolher|pegar)|recomend\w*|indica\w*|compar\w*|versus|vs|vale (mais )?a pena|qual (e )?(o |a )?melhor|custo ?beneficio|preco|precos|quanto custa|onde comprar|ficha tecnica|especificac\w+|(e|eh) bom( (para|pra)\b)?|presta|review)\b/;
 const GUIA = /\b(taticas?|estrategias?|dicas?|tutorial|guia|passo a passo|macetes?|truques?|como (melhorar|jogar|ganhar|treinar|aprender|fazer|configurar))\b/;
 
 export function tipoDoPedido(texto) {
@@ -109,7 +109,7 @@ Precisa: fatos atuais, notícias, lançamentos, preços, produtos, especificaç�
 Não precisa: conversa casual, cumprimentos, contas, escrita criativa, tradução, explicação de conceitos estáveis.
 Se precisar, escreva de 1 a ${n} consultas curtas e DIFERENTES entre si (ângulos diferentes, não a mesma frase reescrita), como alguém digitaria num buscador. Use o contexto da conversa para resolver "ele", "esse", "e o outro?".
 ${DICA_DO_TIPO[tipo](agora().getFullYear())}
-Responda SOMENTE com JSON, sem mais nada: {"pesquisar": true, "consultas": ["...", "..."]}`;
+Responda SOMENTE com o JSON numa única linha, sem crases e sem espaços extras: {"pesquisar":true,"consultas":["...","..."]}`;
 
 // no modo automático, isto sempre pesquisa (o modelo pequeno às vezes acha que "sabe" e responde sem):
 // produto com nome e modelo (atk z1, rtx 5070, s26), "é bom?", "vale a pena", "recomenda", preço, review…
@@ -123,7 +123,7 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
   try {
     const { texto } = await conversar(
       [{ role: 'system', content: PLANEJADOR(prof.consultas, tipo) + (resumo ? `\n\nResumo da conversa até aqui:\n${resumo.slice(0, 1200)}` : '') }, ...historicoCurto(historico, 2, 500), { role: 'user', content: pergunta }],
-      { maxTokens: 200, temperatura: 0.2 },
+      { maxTokens: 140, temperatura: 0.2 },
     );
     plano = lerJson(texto);
   } catch (e) {
@@ -150,7 +150,7 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
 
 /* ------------------------------ 2. buscar e ler ------------------------------ */
 
-async function coletar(consultas, quantas, { tipo, excluir, ui, minimo }) {
+async function coletar(consultas, quantas, { tipo, excluir, ui, minimo, pergunta }) {
   ui.etapa('buscar', { consultas });
   const listas = await Promise.all(consultas.map((q) => buscar(q).catch(() => [])));
   const candidatos = escolher(listas, quantas + 6, { tipo, excluir });
@@ -163,7 +163,9 @@ async function coletar(consultas, quantas, { tipo, excluir, ui, minimo }) {
     excluir.add(c.url.replace(/#.*$/, '').replace(/\/$/, ''));
     try {
       const p = await ler(c);
-      lidas.push({ ...c, ...p });
+      const pagina = { ...c, ...p };
+      lidas.push(pagina);
+      if (pergunta) adiantarNotas(pagina, pergunta);
       ui.etapa('pagina', { url: c.url, ok: true });
     } catch (e) {
       ui.etapa('pagina', { url: c.url, ok: false, erro: e.message });
@@ -192,19 +194,52 @@ async function coletar(consultas, quantas, { tipo, excluir, ui, minimo }) {
  * Para cada página, os trechos mais ligados à pergunta (pelo sentido com o EmbeddingGemma, ou pelas palavras),
  * na ordem original, até `porPagina` letras. Página bem abaixo da melhor (fora do assunto) sai.
  */
+// notas do EmbeddingGemma já calculadas (pergunta + trecho → nota): a 2ª rodada e as páginas pontuadas
+// enquanto as outras ainda baixavam não são recalculadas
+const notasCache = new Map();
+let filaNotas = Promise.resolve();
+const POR_PAGINA_EMBED = 16; // trechos por página que vão para o embedding (pré-filtro pelas palavras)
+const chaveNota = (pergunta, titulo, texto) => `${pergunta}\u0000${titulo}\u0000${texto}`;
+
+function candidatosDaPagina(l, pergunta) {
+  const notasP = notasPorPalavras(l.trechos, pergunta);
+  return l.trechos.map((_, i) => i).sort((a, b) => notasP[b] - notasP[a]).slice(0, POR_PAGINA_EMBED);
+}
+
+/** Pontua só o que ainda não está no cache, um pedido por vez no nativo. */
+function pontuarComCache(pergunta, lista) {
+  const faltam = lista.filter((x) => !notasCache.has(chaveNota(pergunta, x.titulo, x.texto)));
+  const tarefa = filaNotas.then(async () => {
+    const ainda = faltam.filter((x) => !notasCache.has(chaveNota(pergunta, x.titulo, x.texto)));
+    if (ainda.length) {
+      const notas = await embeddings.pontuar(pergunta, ainda);
+      ainda.forEach((x, k) => notasCache.set(chaveNota(pergunta, x.titulo, x.texto), notas[k]));
+      if (notasCache.size > 4000) [...notasCache.keys()].slice(0, 1500).forEach((k) => notasCache.delete(k));
+    }
+    return lista.map((x) => notasCache.get(chaveNota(pergunta, x.titulo, x.texto)) ?? -1);
+  });
+  filaNotas = tarefa.catch(() => {});
+  return tarefa;
+}
+
+/** Começa a pontuar uma página assim que ela chega (enquanto as outras ainda baixam). */
+async function adiantarNotas(l, pergunta) {
+  try {
+    if (!(await embeddings.disponivel())) return;
+    await pontuarComCache(pergunta, candidatosDaPagina(l, pergunta).map((i) => ({ texto: l.trechos[i], titulo: l.titulo })));
+  } catch { /* na hora de escolher tenta de novo */ }
+}
+
 async function escolherTrechos(lidas, pergunta, porPagina, ui) {
   let comSentido = false;
   if (await embeddings.disponivel()) {
     try {
       ui.etapa('trechos', { modelo: 'EmbeddingGemma' });
-      // no máximo 30 trechos por página vão para o modelo (pré-filtro pelas palavras)
       const lista = [];
       for (const [p, l] of lidas.entries()) {
-        const notasP = notasPorPalavras(l.trechos, pergunta);
-        const idx = l.trechos.map((_, i) => i).sort((a, b) => notasP[b] - notasP[a]).slice(0, 30);
-        for (const i of idx) lista.push({ p, i, texto: l.trechos[i], titulo: l.titulo });
+        for (const i of candidatosDaPagina(l, pergunta)) lista.push({ p, i, texto: l.trechos[i], titulo: l.titulo });
       }
-      const notas = await embeddings.pontuar(pergunta, lista);
+      const notas = await pontuarComCache(pergunta, lista);
       lidas.forEach((l) => { l.notas = new Array(l.trechos.length).fill(-1); });
       lista.forEach((x, k) => { lidas[x.p].notas[x.i] = notas[k]; });
       comSentido = true;
@@ -240,19 +275,23 @@ async function escolherTrechos(lidas, pergunta, porPagina, ui) {
 /* ------------------------------ 4. conferir ------------------------------ */
 
 const CONFERENTE = (pergunta) => `Hoje é ${hoje()}. Pergunta do usuário: "${pergunta}"
-Abaixo estão trechos de páginas lidas agora. Diga se eles RESPONDEM a pergunta.
-Responda SOMENTE com JSON: {"responde": "sim" | "parcial" | "nao", "falta": "o que falta, em poucas palavras", "consulta": "uma nova consulta de busca, diferente das anteriores, para achar o que falta"}`;
+Abaixo estão trechos de páginas lidas agora. Eles RESPONDEM a pergunta?
+Responda SOMENTE com JSON numa única linha, sem crases:
+- se respondem: {"responde":"sim"}
+- se não: {"responde":"parcial" ou "nao","consulta":"uma busca nova e curta (até 8 palavras), diferente das já feitas, para achar o que falta"}`;
 
 async function conferir(pergunta, fontes, consultasFeitas) {
   const resumo = fontes.map((f, i) => `[${i + 1}] ${f.titulo}${f.data ? ` (${f.data})` : ''}\n${f.texto.slice(0, 450)}`).join('\n\n');
   try {
     const { texto } = await conversar(
       [{ role: 'system', content: CONFERENTE(pergunta) }, { role: 'user', content: `${resumo}\n\nConsultas já feitas: ${consultasFeitas.join(' | ')}` }],
-      { maxTokens: 120, temperatura: 0.1 },
+      { maxTokens: 60, temperatura: 0.1 },
     );
     const j = lerJson(texto);
     if (!j) return null;
-    const consulta = String(j.consulta || '').trim();
+    let consulta = String(j.consulta || '').trim();
+    // o modelo pequeno às vezes copia a instrução ou escreve uma frase inteira
+    if (/nova consulta|diferente das|para achar|\?$/i.test(consulta) || consulta.split(/\s+/).length > 12) consulta = '';
     const repetida = consultasFeitas.some((c) => sem(c) === sem(consulta));
     return { responde: String(j.responde || '').toLowerCase(), falta: String(j.falta || ''), consulta: repetida ? '' : consulta };
   } catch (e) {
@@ -305,6 +344,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   // ajustes do usuário (Ajustes → Geração) valem para a resposta final; o planejador e a conferência ficam como estão
   const final = (base) => ({
     ...base,
+    dicaPensar: pensar ? 'Ao raciocinar, pense em português e seja breve: no máximo 10 linhas curtas, só o essencial.' : '',
     temperatura: geracao.temperatura ?? base.temperatura,
     maxTokens: geracao.maxTokens || base.maxTokens,
     pensar,
@@ -392,7 +432,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   const excluir = new Set();
   const consultasFeitas = [...plano.consultas];
   const minimo = Math.min(3, prof.paginas);
-  let { lidas, candidatos } = await coletar(plano.consultas, prof.paginas, { tipo, excluir, ui, minimo });
+  let { lidas, candidatos } = await coletar(plano.consultas, prof.paginas, { tipo, excluir, ui, minimo, pergunta });
 
   if (!lidas.length && !candidatos.length) {
     ui.etapa('escrever', { semResultados: true });
@@ -412,7 +452,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     const c = await conferir(pergunta, escolha.fontes, consultasFeitas);
     if (c && c.responde !== 'sim' && c.consulta) {
       consultasFeitas.push(c.consulta);
-      const extra = await coletar([c.consulta], 3, { tipo, excluir, ui, minimo: 1 });
+      const extra = await coletar([c.consulta], 3, { tipo, excluir, ui, minimo: 1, pergunta });
       if (extra.lidas.length) {
         lidas = [...lidas, ...extra.lidas];
         escolha = await escolherTrechos(lidas, pergunta, prof.porPagina, ui);
@@ -624,15 +664,16 @@ export function ehIdentificacao(pergunta) {
 
 const OBSERVADOR = `Você identifica o que aparece em fotos. Olhe com MUITA atenção antes de concluir.
 Responda SOMENTE com JSON, neste formato:
-{"descricao": "o que você vê: cores, formas, texturas, tamanho aproximado, onde está, detalhes marcantes (2 a 4 frases, em português)",
+{"descricao": "o que você vê: cores, formas, texturas, tamanho, detalhes marcantes (2 frases curtas, em português)",
  "hipoteses": [
-   {"nome": "nome em português", "ingles": "the common English name", "porque": "quais detalhes da foto combinam"},
+   {"nome": "nome em português", "ingles": "the common English name", "porque": "até 10 palavras"},
    ...]}
 Dê 4 hipóteses de CATEGORIAS DIFERENTES, da mais provável para a menos: não repita variações da mesma coisa
 (errado: "batata assada", "batata doce", "batata frita"). Pense em tudo que tem cor, forma e textura parecidas.
 Para comida, considere categorias como: legumes e tubérculos, castanhas e sementes, frutas e frutas secas, grãos, pães e massas, doces, carnes.
 Para seres vivos e objetos, espécies, raças, peças ou modelos parecidos.
-Nomes específicos, não genéricos ("jiboia", não "cobra"; "pão de queijo", não "comida").`;
+Nomes específicos, não genéricos ("jiboia", não "cobra"; "pão de queijo", não "comida").
+JSON numa única linha, sem crases.`;
 
 const IDENTIFICADOR = (obs, linhas, confianca) => `Você é o AuGPT, rodando no celular do usuário. Hoje é ${hoje()}.
 Responda em português do Brasil, direto, sem se apresentar e sem falar de "hipóteses", "notas" ou "modelo de comparação".
@@ -653,10 +694,11 @@ async function identificar(pergunta, imagens, foto, { modo, ui, comResumo, final
   ui.etapa('observar');
   const ocr = await visao.lerTextoDaFoto(foto);
   if (ocr) ui.etapa('ocr', { texto: ocr });
+  ui.etapa('descrever');
   const pistaOcr = ocr ? `\n\nTEXTO LIDO NA FOTO por um leitor automático (marcas, rótulos, botões; pode ter pequenos erros): ${ocr}\nUse esse texto como pista forte: marca e palavras dos botões costumam dizer exatamente o que o objeto é.` : '';
   const o = await conversar(
     [{ role: 'system', content: OBSERVADOR + pistaOcr }, { role: 'user', content: pergunta || 'O que é isso?' }],
-    { maxTokens: 500, temperatura: 0.2, imagens },
+    { maxTokens: 340, temperatura: 0.2, imagens },
   );
   const j = lerJson(o.texto);
   const hipoteses = (j?.hipoteses || [])

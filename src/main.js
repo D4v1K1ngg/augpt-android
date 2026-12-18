@@ -1045,6 +1045,9 @@ const modoVoz = {
   },
 };
 $('btnModoVoz').onclick = () => modoVoz.abrir();
+// aquece a GPU quando o usuário vai escrever (a 1ª chamada depois de parado lia ~3x mais devagar)
+$('entrada').addEventListener('focus', () => motor.aquecer?.());
+$('entrada').addEventListener('input', () => motor.aquecer?.(), { passive: true });
 $('fecharVoz').onclick = () => modoVoz.fechar();
 $('vozInterromper').onclick = async () => {
   // corta a fala ou a resposta e volta a ouvir
