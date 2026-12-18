@@ -65,7 +65,12 @@ export async function pedirMicrofone() {
 }
 
 export async function pararDeOuvir() {
-  if (nativo) await SpeechRecognition.stop().catch(() => {});
+  // o stop() do plugin nunca resolve no Android: não dá para esperar por ele
+  if (nativo) {
+    const p = SpeechRecognition.stop();
+    p?.catch?.(() => {});
+    await Promise.race([p, new Promise((r) => setTimeout(r, 250))]).catch(() => {});
+  }
   ouvindo = false;
 }
 

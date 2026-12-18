@@ -1319,8 +1319,8 @@ const modoVoz = {
     if (cfg.ditado === 'gemma') return ditarComGemma({ autoParar: true });
     // o reconhecedor do Android às vezes fica "preso" logo depois da fala do AuGPT:
     // solta o anterior, espera o áudio liberar e usa um vigia que reinicia se nada chegar
-    await pararDeOuvir();
-    await new Promise((r) => setTimeout(r, 450));
+    if (estaOuvindo()) await pararDeOuvir();
+    await new Promise((r) => setTimeout(r, 400));
     if (!this.ativo) return '';
     return new Promise((resolve) => {
       let ultimo = '';
