@@ -99,6 +99,17 @@
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_augpt" />
         </receiver>
 
+        <!-- resumo de notificações: só funciona depois que o usuário libera "Acesso às notificações" -->
+        <service
+            android:name=".LeitorNotificacoes"
+            android:label="AuGPT — resumo de notificações"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <!-- bloco nas configurações rápidas -->
         <service
             android:name=".BlocoAuGPT"
@@ -173,6 +184,10 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- controle do celular: brilho (permissão especial que o usuário libera) e modo silencioso/não perturbe -->
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
 
     <!-- SearXNG opcional: mandar comandos para o Termux -->
     <uses-permission android:name="com.termux.permission.RUN_COMMAND" />
