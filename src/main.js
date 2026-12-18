@@ -208,13 +208,56 @@ async function boasVindas() {
     'Quais as notícias de tecnologia de hoje?',
     'Me explica como funciona o DLSS 4',
   ];
-  c.innerHTML = `<div class="boas-vindas">
-    <div class="orbe"><i></i></div>
-    <h1>O que vamos pesquisar?</h1>
-    <p>Pergunte digitando ou toque no microfone.</p>
-    <div class="sugestoes">${ideias.map((i) => `<button class="sugestao" type="button">${esc(i)}</button>`).join('')}</div>
+  const h = new Date().getHours();
+  const saudacao = h < 5 ? 'Boa madrugada' : h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+  const vePorFoto = !!m?.visao;
+  const ouve = /gemma-?4|gemma4/i.test(m?.id || '');
+  c.innerHTML = `<div class="inicio">
+    <div class="inicio-horizonte" aria-hidden="true"></div>
+    <div class="inicio-topo">
+      <div class="orbe orbe-grande"><i></i></div>
+      <p class="inicio-ola">${saudacao}</p>
+      <h1><span>O que vamos</span> fazer hoje?</h1>
+    </div>
+    <div class="recursos">${RECURSOS_INICIO.map(([id, titulo, sub, ic, cor]) => {
+      const off = (id === 'foto' && !vePorFoto) || (id === 'audio' && !ouve);
+      return `<button class="recurso ${off ? 'apagado' : ''}" data-recurso="${id}" type="button">
+        <span class="badge ${cor}">${ICONES[ic] || ''}</span>
+        <b>${titulo}</b><small>${off ? (id === 'foto' ? 'Escolha um modelo que vê imagens' : 'Precisa de um Gemma 4') : sub}</small>
+      </button>`;
+    }).join('')}</div>
+    <p class="inicio-secao">Experimente</p>
+    <div class="sugestoes">${ideias.map((i) => `<button class="sugestao" type="button">${ICONES.faisca}<span>${esc(i)}</span></button>`).join('')}</div>
   </div>`;
   c.querySelectorAll('.sugestao').forEach((b) => (b.onclick = () => enviar(b.textContent)));
+  c.querySelectorAll('[data-recurso]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); usarRecurso(b.dataset.recurso); }));
+}
+
+const RECURSOS_INICIO = [
+  ['pesquisa', 'Pesquisar', 'Busca na web com fontes', 'lupa', 'b-ouro'],
+  ['foto', 'Foto', 'Tire uma foto e pergunte', 'camera', 'b-rosa'],
+  ['arquivo', 'Documentos', 'PDF, Word, EPUB…', 'arquivo', 'b-azul'],
+  ['audio', 'Áudio', 'Grave, resuma ou transcreva', 'mic', 'b-verde'],
+  ['voz', 'Conversa por voz', 'Fale e ouça a resposta', 'onda', 'b-roxo'],
+  ['biblioteca', 'Biblioteca', 'Seu conhecimento offline', 'livro', 'b-laranja'],
+  ['celular', 'No celular', 'Alarmes, agenda, mensagens', 'app', 'b-ciano'],
+  ['think', 'Think', 'Raciocinar antes de responder', 'lampada', 'b-ambar'],
+];
+
+function usarRecurso(id) {
+  const foco = (texto, dica) => { const e = $('entrada'); if (texto != null) e.value = texto; if (dica) e.placeholder = dica; ajustarAltura(); e.focus(); };
+  const anexar = (tipo) => $('menuAnexo').querySelector(`[data-anexo="${tipo}"]`)?.click();
+  if (id === 'pesquisa') {
+    if (cfg.modo === 'nunca' || cfg.modo === 'auto') { cfg.modo = 'sempre'; salvarCfg(); atualizarModo(); aviso('Pesquisa ligada: toda pergunta busca na web'); }
+    return foco(null, 'O que você quer pesquisar?');
+  }
+  if (id === 'foto') return anexar('camera');
+  if (id === 'arquivo') return anexar('arquivo');
+  if (id === 'audio') return anexar('gravar');
+  if (id === 'voz') return modoVoz.abrir();
+  if (id === 'biblioteca') return abrirBiblioteca();
+  if (id === 'celular') return foco('Me lembra de ', 'Ex.: me acorda às 6h, marca reunião amanhã às 10h…');
+  if (id === 'think') return $('btnPensar').click();
 }
 
 function desenharUsuario(texto, indice) {
@@ -717,6 +760,7 @@ async function enviar(texto) {
   const novosDocs = anexosMsg.filter((a) => a.tipo === 'arquivo');
   if (novosDocs.length) atual.documentos = [...(atual.documentos || []), ...novosDocs.map(({ id, nome, letras, paginas }) => ({ id, nome, letras, paginas }))];
   desenharAnexos();
+  $('entrada').placeholder = 'Pergunte ou pesquise…';
   const falando = estado.perguntouFalando;
   estado.perguntouFalando = false;
   $('entrada').value = '';
