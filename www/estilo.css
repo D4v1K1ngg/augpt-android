@@ -787,3 +787,12 @@ body.digitando .nav-inferior { display: none; }
 [data-tema="claro"] .resposta a, [data-tema="claro"] .fonte .site { color: var(--ouro2); }
 [data-tema="claro"] .fonte { background: #fffdf9; border-color: var(--linha); }
 [data-tema="claro"] .aviso, [data-tema="claro"] #aviso { background: #2a2219; color: #f6f1e9; }
+
+/* confirmação de ação dentro do modo voz */
+.voz-acao { width: min(420px, 100%); background: var(--painel); border: 1px solid var(--linha2); border-radius: 18px; padding: 14px 16px; text-align: left; }
+.voz-acao b { display: block; font-size: 16px; margin-bottom: 6px; }
+.voz-acao p { margin: 3px 0; color: var(--mudo); font-size: 14px; }
+.voz-acao .voz-botoes { justify-content: flex-end; margin-top: 12px; }
+.voz-escolhas { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.voz-escolhas .botao { text-align: left; justify-content: flex-start; }
+.modo-voz:has(.voz-acao:not([hidden])) .voz-orbe { transform: scale(.6); margin: -40px 0; }

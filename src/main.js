@@ -1087,7 +1087,7 @@ async function enviar(texto) {
     if (r.fontes?.length) el.append(cartoesFontes(r.fontes));
     el.append(barraAcoes(resposta));
     rolar();
-    if (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando)) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
+    if (!modoVoz.ativo && (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando))) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
     segundoPlano.pronta(atual.titulo !== 'Nova conversa' ? atual.titulo : texto, final);
     respostaDoEnvio = final;
     fimRegistro = { resultado: r.parado ? 'parado' : 'concluido', resposta: final, fontes: r.fontes, uso: r.uso, info };
@@ -1274,6 +1274,20 @@ async function ditarComGemma({ autoParar = false } = {}) {
 
 /* ------------------------------ modo conversa por voz ------------------------------ */
 
+const ORDINAIS = ['primeiro', 'segundo', 'terceiro', 'quarto', 'quinto', 'sexto'];
+/** "sim" / "nao" / índice da opção, a partir do que foi falado; null se não deu para entender. */
+function entenderResposta(fala, opcoes) {
+  const t = fala.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.,!?]/g, ' ').trim();
+  if (!t) return null;
+  if (/\b(nao|cancela\w*|deixa|esquece|para|negativo|nem)\b/.test(t)) return 'nao';
+  if (opcoes) {
+    const ord = [/\b(primeir[oa]|um|uma|1)\b/, /\b(segund[oa]|dois|duas|2)\b/, /\b(terceir[oa]|tres|3)\b/, /\b(quart[oa]|quatro|4)\b/, /\b(quint[oa]|cinco|5)\b/, /\b(sext[oa]|seis|6)\b/];
+    for (let i = 0; i < Math.min(opcoes, ord.length); i++) if (ord[i].test(t)) return String(i);
+  }
+  if (/\b(sim|pode|confirm\w*|isso|manda|envia|faz|faca|ok|okay|beleza|claro|certeza|positivo|vai|bora|liga|quero|exato)\b/.test(t)) return opcoes ? '0' : 'sim';
+  return null;
+}
+
 const modoVoz = {
   ativo: false,
   pausado: false,
@@ -1293,22 +1307,100 @@ const modoVoz = {
   },
   fechar() {
     this.ativo = false;
+    this.pararEscuta?.();
+    $('vozAcao').hidden = true;
     $('modoVoz').hidden = true;
     pararDeOuvir();
     gravacao.cancelar();
     calar();
   },
   /** Ouve uma fala: ditado do Android (ao vivo) ou gravação + Gemma (offline), conforme o ajuste. */
-  ouvirUma() {
+  async ouvirUma() {
     if (cfg.ditado === 'gemma') return ditarComGemma({ autoParar: true });
+    // o reconhecedor do Android às vezes fica "preso" logo depois da fala do AuGPT:
+    // solta o anterior, espera o áudio liberar e usa um vigia que reinicia se nada chegar
+    await pararDeOuvir();
+    await new Promise((r) => setTimeout(r, 450));
+    if (!this.ativo) return '';
     return new Promise((resolve) => {
       let ultimo = '';
+      let pronto = false;
+      let vigia = 0;
+      const acabar = (t) => {
+        if (pronto) return;
+        pronto = true;
+        clearTimeout(vigia);
+        this.pararEscuta = null;
+        resolve(t || ultimo);
+      };
+      const armar = (ms) => {
+        clearTimeout(vigia);
+        vigia = setTimeout(() => { pararDeOuvir(); acabar(ultimo); }, ms);
+      };
+      this.pararEscuta = () => { pararDeOuvir(); acabar(''); };
+      armar(9000); // ninguém falou: recomeça
       ouvir({
-        aoParcial: (t) => { ultimo = t; $('vozTexto').textContent = t; },
-        aoFim: (t) => resolve(t || ultimo),
-        aoErro: () => resolve(''),
-      }).catch(() => resolve(''));
+        aoParcial: (t) => { ultimo = t; $('vozTexto').textContent = t; armar(4000); },
+        aoFim: (t) => acabar(t),
+        aoErro: () => acabar(''),
+      }).catch(() => acabar(''));
     });
+  },
+  /** Ações que pedem confirmação: mostra o cartão no próprio modo voz e aceita "sim"/"não" falado ou o toque. */
+  async confirmarPorVoz(m) {
+    const a = m.acao;
+    const escolhas = a.escolhas?.length > 1 ? a.escolhas : [];
+    const painel = $('vozAcao');
+    painel.innerHTML = `<b>${esc(a.titulo)}</b>${(a.linhas || []).map((l) => `<p>${esc(l)}</p>`).join('')}
+      ${escolhas.length ? `<div class="voz-escolhas">${escolhas.map((c, i) => `<button class="botao pequeno secundario" data-v="${i}" type="button">${i + 1}. ${esc(c.nome)} · ${esc(c.numero)}</button>`).join('')}</div>` : ''}
+      <div class="voz-botoes"><button class="botao secundario" data-v="nao" type="button">Cancelar</button><button class="botao" data-v="sim" type="button">Confirmar</button></div>`;
+    painel.hidden = false;
+    let tocou = null;
+    const toque = new Promise((r) => { tocou = r; });
+    painel.onclick = (e) => { const b = e.target.closest('[data-v]'); if (b) { tocou(b.dataset.v); this.pararEscuta?.(); } };
+
+    const linhas = (a.linhas || []).join('. ');
+    let pergunta = `${a.titulo}. ${linhas}. `;
+    pergunta += escolhas.length
+      ? `Tenho ${escolhas.length} opções: ${escolhas.map((c, i) => `${ORDINAIS[i] || i + 1}, ${c.nome}${c.tipo ? `, ${c.tipo}` : ''}`).join('; ')}. Qual delas? Ou diga cancelar.`
+      : 'Posso fazer? Diga sim ou não.';
+    this.estado('Falando…', '');
+    await Promise.race([falar(pergunta, { velocidade: cfg.velocidadeVoz }).catch(() => {}), toque]);
+
+    let decisao = null;
+    for (let tentativa = 0; tentativa < 3 && this.ativo && decisao === null; tentativa++) {
+      const ja = await Promise.race([toque, new Promise((r) => setTimeout(() => r(null), 0))]);
+      if (ja !== null) { decisao = ja; break; }
+      calar();
+      this.estado('Ouvindo…', escolhas.length ? 'Diga “o primeiro”, “o segundo”… ou “cancelar”' : 'Diga “sim” ou “não”');
+      const fala = await Promise.race([this.ouvirUma(), toque.then((v) => `__${v}`)]);
+      if (fala?.startsWith?.('__')) { decisao = fala.slice(2); break; }
+      decisao = entenderResposta(fala || '', escolhas.length);
+      if (decisao === null && fala) {
+        this.estado('Falando…', '');
+        await falar(escolhas.length ? 'Não entendi. Diga o número da opção, ou cancelar.' : 'Não entendi. Diga sim ou não.', { velocidade: cfg.velocidadeVoz }).catch(() => {});
+      }
+    }
+    painel.hidden = true;
+    painel.onclick = null;
+    if (!this.ativo) return;
+    const cartao = [...document.querySelectorAll('#conversa .cartao-acao')].at(-1);
+    if (decisao === null || decisao === 'nao') {
+      if (decisao === 'nao') cartao?.querySelector('[data-a=nao]')?.click();
+      this.estado('Falando…', '');
+      await falar(decisao === null ? 'Deixei para depois. A ação ficou no chat para você confirmar.' : 'Cancelado.', { velocidade: cfg.velocidadeVoz }).catch(() => {});
+      return;
+    }
+    if (/^\d+$/.test(decisao)) { a.escolhido = Number(decisao); const r = cartao?.querySelectorAll('.acao-escolhas input')[a.escolhido]; if (r) r.checked = true; }
+    const ok = cartao?.querySelector('[data-a=ok]');
+    if (!ok) return;
+    this.estado('Pensando…', 'Fazendo…');
+    ok.click();
+    // espera o cartão terminar (vira "Feito" ou o botão volta depois de um erro)
+    const ini = Date.now();
+    while (Date.now() - ini < 12000 && a.estado !== 'feito' && (ok.disabled || Date.now() - ini < 300)) await new Promise((r) => setTimeout(r, 150));
+    this.estado('Falando…', '');
+    await falar(a.estado === 'feito' ? 'Pronto, feito.' : 'Não consegui fazer. Veja o aviso no chat.', { velocidade: cfg.velocidadeVoz }).catch(() => {});
   },
   async ciclo() {
     let vazios = 0;
@@ -1327,7 +1419,9 @@ const modoVoz = {
       estado.perguntouFalando = true;
       const resposta = await enviar(fala);
       if (!this.ativo) break;
-      if (resposta) {
+      const ultima = atual.mensagens.at(-1);
+      if (resposta && ultima?.acao?.nativo && !ultima.acao.estado) await this.confirmarPorVoz(ultima);
+      else if (resposta) {
         this.estado('Falando…', '');
         await falar(resposta, { velocidade: cfg.velocidadeVoz }).catch(() => {});
       }
