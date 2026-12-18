@@ -113,6 +113,12 @@ export async function comparar(foto, textos, urls = []) {
   return Nativo.clipPontuar({ foto, textos: ids, urls });
 }
 
+/** Tokens do CLIP para um texto (busca na galeria). */
+export async function idsTexto(t) {
+  const tk = await carregarTokenizador();
+  return tk.encode(String(t).toLowerCase()).ids.slice(0, 77);
+}
+
 /** Probabilidades (softmax) a partir dos cossenos, com a escala do CLIP (100). */
 export function probabilidades(cossenos, escala = 100) {
   const v = cossenos.map((c) => (c > -1.5 ? c * escala : -Infinity));

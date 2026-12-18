@@ -15,6 +15,7 @@ import * as visao from './visao.js';
 import * as acoes from './acoes.js';
 import * as notas from './notas.js';
 import * as ferramentas from './ferramentas.js';
+import * as memoria from './memoria.js';
 import * as bib from './biblioteca.js';
 import * as embeddings from './embeddings.js';
 
@@ -335,11 +336,14 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [] } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '' } = {}, ui) {
   const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
+  // memória pessoal: fatos que o usuário pediu para guardar (os mais ligados à pergunta)
+  const memo = await memoria.paraPrompt(pergunta).catch(() => '');
   const comResumo = (sis) => {
     let t = sis;
     if (geracao.sistema?.trim()) t += `\n\nInstruções do usuário (siga sempre):\n${geracao.sistema.trim()}`;
+    if (memo) t += `\n\nO que você sabe sobre o usuário (ele pediu para lembrar; use quando ajudar a responder, sem dizer que veio da memória):\n${memo}`;
     if (resumo) t += `\n\nResumo da conversa até aqui (o usuário pode se referir a isso):\n${resumo}`;
     return t;
   };
@@ -374,7 +378,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
 
   // ações no celular ("me acorda às 6", "manda pro Djeison…", "o que tenho amanhã?"): cartão para confirmar
   if (celular && !imagens.length && !documentos.length && acoes.provavel(pergunta)) {
-    const r = await responderAcao(pergunta, historico, { ui, comResumo, final, hist }).catch((e) => {
+    const r = await responderAcao(pergunta, historico, { ui, comResumo, final, hist, conversaAtual: conversaId }).catch((e) => {
       console.warn('[ações]', e);
       return { texto: `Não consegui preparar isso: ${e.message || e}`, fontes: [] };
     });
@@ -445,7 +449,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   }
 
   ui.etapa('entender', { tipo });
-  const plano = await planejar(pergunta, historico, modo, prof, tipo, resumo);
+  const plano = await planejar(pergunta, historico, modo, prof, tipo, [resumo, memo && `Sobre o usuário:\n${memo}`].filter(Boolean).join('\n\n'));
 
   if (!plano.pesquisar) {
     ui.etapa('escrever', { semPesquisa: true });
@@ -571,10 +575,28 @@ async function responderAudio(pergunta, audios, { ui, comResumo, final, hist, co
 Isto é a TRANSCRIÇÃO automática de um áudio (pode ter pequenos erros de palavras). Quando citar, use o tempo [m:ss].`);
   const r = await conversar(
     [{ role: 'system', content: sis }, ...hist(sis, geral ? 2200 : 1400, 3, 600), { role: 'user', content: pergunta || 'Do que se trata este áudio? Resuma.' }],
-    final({ maxTokens: geral ? 2200 : 1400, temperatura: 0.35, aoToken: ui.texto }),
+    final({ maxTokens: geral ? 2200 : 1400, temperatura: 0.35, aoToken: ui.texto, imagens }),
   );
-  return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'audio', transcricao };
+  // reunião: tira as tarefas (quem, o quê, até quando) para salvar em Notas com um toque
+  let acao = null;
+  if (audios.some((a) => a.reuniao) || /\breuni/.test(sem(pergunta))) {
+    try {
+      ui.etapa('tarefas');
+      const t = await conversar([{ role: 'system', content: TAREFAS() }, { role: 'user', content: transcricao.slice(0, Math.floor(contexto * 0.6 * 3.5)) }], { maxTokens: 500, temperatura: 0.1 });
+      const j = lerJson(t.texto);
+      const itens = (Array.isArray(j?.tarefas) ? j.tarefas : []).filter((x) => x && String(x.texto || '').trim()).slice(0, 12)
+        .map((x) => ({ texto: String(x.texto).trim(), quem: String(x.quem || '').trim(), data: /^\d{4}-\d{2}-\d{2}$/.test(x.data || '') ? x.data : '', hora: String(x.hora || '') }));
+      if (itens.length) acao = { tipo: 'tarefas', itens };
+    } catch (e) {
+      console.warn('[reunião] tarefas', e);
+    }
+  }
+  return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'audio', transcricao, ...(acao ? { acao } : {}) };
 }
+
+const TAREFAS = () => `Você lê a transcrição de uma reunião e lista as TAREFAS combinadas. Hoje é ${hoje()}.
+Responda SOMENTE com JSON numa única linha, sem crases: {"tarefas":[{"texto":"o que fazer, curto","quem":"responsável ou vazio","data":"AAAA-MM-DD ou vazio","hora":"HH:MM ou vazio"}]}
+Só o que foi realmente combinado na conversa; prazos relativos ("sexta", "semana que vem") viram datas. Sem tarefas: {"tarefas":[]}`;
 
 /** Só transcreve (para o ditado offline com o Gemma). */
 export async function transcrever(caminhos) {
@@ -653,7 +675,7 @@ Se não tiver nada, diga que a agenda está livre. Não invente compromissos.
 AGENDA:
 ${eventos}`;
 
-async function responderAcao(pergunta, historico, { ui, comResumo, final, hist }) {
+async function responderAcao(pergunta, historico, { ui, comResumo, final, hist, conversaAtual = '' }) {
   ui.etapa('acao');
   const j = await acoes.extrair(pergunta, historico);
   if (!j) return null; // não era ação: segue o caminho normal
@@ -683,6 +705,42 @@ async function responderAcao(pergunta, historico, { ui, comResumo, final, hist }
     const achadas = await notas.buscar(p.busca || pergunta);
     const texto = achadas.length ? `Achei nas suas notas:\n${notas.emMarkdown(achadas)}` : `Não achei nada sobre “${p.busca}” nas suas notas.`;
     return { texto, fontes: [], tipo: 'notas', acao: { tipo: 'abrirNotas' } };
+  }
+  if (p.leitura === 'memorizar') {
+    const iguais = await memoria.parecidos(p.texto);
+    const mesmo = iguais.find((x) => sem(x.texto).replace(/\W+/g, ' ').trim() === sem(p.texto).replace(/\W+/g, ' ').trim());
+    if (mesmo) return { texto: `Eu já sei disso: “${mesmo.texto}”.`, fontes: [], tipo: 'memoria', acao: { tipo: 'abrirMemoria' } };
+    const f = await memoria.salvar({ texto: p.texto, origem: 'chat' });
+    return { texto: iguais.length ? 'Guardei. Achei uma coisa parecida que eu já sabia; quer que a nova substitua?' : 'Guardado, vou lembrar disso.', fontes: [], tipo: 'acao', acao: { tipo: 'memoria', id: f.id, texto: f.texto, antigos: iguais.slice(0, 2).map((x) => ({ id: x.id, texto: x.texto })) } };
+  }
+  if (p.leitura === 'esquecer') {
+    const achados = await memoria.parecidos(p.busca, 0.5);
+    if (!achados.length) return { texto: `Não achei nada sobre “${p.busca}” no que eu guardei.`, fontes: [], tipo: 'memoria', acao: { tipo: 'abrirMemoria' } };
+    const f = achados[0];
+    await memoria.apagar(f.id);
+    return { texto: `Esqueci: “${f.texto}”.`, fontes: [], tipo: 'acao', acao: { tipo: 'esquecido', texto: f.texto } };
+  }
+  if (p.leitura === 'memoria') {
+    const l = await memoria.lista();
+    return { texto: l.length ? `O que você me pediu para lembrar:\n${l.map((f) => `- ${f.texto}`).join('\n')}` : 'Ainda não guardei nada sobre você. Diga “lembra que eu…” para eu guardar.', fontes: [], tipo: 'memoria', acao: { tipo: 'abrirMemoria' } };
+  }
+  if (p.leitura === 'conversas') {
+    ui.etapa('conversas');
+    const achados = await memoria.buscarConversas(p.busca || pergunta, { excluir: conversaAtual });
+    if (!achados.length) return { texto: 'Não achei nada sobre isso nas conversas anteriores.', fontes: [], tipo: 'conversas' };
+    const unicas = [...new Map(achados.map((a) => [a.conversa.id, a.conversa])).values()];
+    const bloco = achados.map((a, i) => `[${i + 1}] Conversa “${a.conversa.titulo}” (${new Date(a.conversa.atualizada).toLocaleDateString('pt-BR')}) — ${a.papel === 'user' ? 'o usuário disse' : 'o AuGPT respondeu'}: ${a.texto}`).join('\n\n');
+    ui.etapa('escrever', { semPesquisa: true });
+    const sis = comResumo(`Você é o AuGPT, no celular do usuário. Hoje é ${hoje()}.
+O usuário quer lembrar de algo que vocês já conversaram. Abaixo estão trechos de conversas antigas.
+Responda em português do Brasil, direto: diga o que foi falado, de qual conversa e quando. Se não estiver nos trechos, diga que não achou.
+
+${bloco}`);
+    const r = await conversar([{ role: 'system', content: sis }, { role: 'user', content: pergunta }], final({ maxTokens: 700, temperatura: 0.3, aoToken: ui.texto }));
+    return { ...r, texto: semPreambulo(r.texto), fontes: [], tipo: 'conversas', acao: { tipo: 'conversas', lista: unicas.slice(0, 5) } };
+  }
+  if (p.leitura === 'foto') {
+    return { texto: `Fotos da sua galeria parecidas com “${p.busca}”:`, fontes: [], tipo: 'acao', acao: { tipo: 'galeria', busca: p.busca } };
   }
   if (p.leitura === 'estado') {
     const e = await ferramentas.estado();

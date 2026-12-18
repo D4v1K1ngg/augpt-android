@@ -64,3 +64,26 @@ class ServicoResposta : Service() {
         }
     }
 }
+
+/** Mantém a gravação de reunião viva com a tela apagada ou o app fora da tela (o Android exige um serviço de microfone). */
+class ServicoGravacao : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AuGPTSistema.criarCanais(this)
+        val n = NotificationCompat.Builder(this, AuGPTSistema.CANAL_TRABALHO)
+            .setSmallIcon(R.drawable.ic_notificacao)
+            .setContentTitle("AuGPT gravando")
+            .setContentText("Toque para voltar e parar a gravação")
+            .setOngoing(true)
+            .setUsesChronometer(true)
+            .setContentIntent(AuGPTSistema.abrirApp(this))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= 30) startForeground(3, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            else startForeground(3, n)
+        } catch (_: Throwable) { stopSelf() }
+        return START_NOT_STICKY
+    }
+}

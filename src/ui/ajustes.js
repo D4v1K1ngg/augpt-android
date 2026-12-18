@@ -59,6 +59,7 @@ const SECOES = [
   ['imagens', 'Imagens', 'Detalhe e identificação de fotos', ICONES.imagem],
   ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app || ICONES.raio],
   ['atalhos', 'Widget e atalhos', 'Tela inicial, botão lateral, barra de notificações', ICONES.raio || ICONES.app],
+  ['memoria', 'Memória', 'O que o AuGPT sabe sobre você', ICONES.lampada || ICONES.info],
   ['notificacoes', 'Resumo de notificações', '“O que eu perdi?” · tudo fica no celular', ICONES.sino || ICONES.info],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
   ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
@@ -538,6 +539,25 @@ const paginaAtalhos = {
   },
 };
 
+const paginaMemoria = {
+  titulo: 'Memória',
+  async desenhar(el) {
+    const M = await import('../memoria.js');
+    const l = await M.lista();
+    el.innerHTML = `
+      <p class="ajuda">Diga no chat <b>“lembra que eu…”</b> (ex.: “lembra que eu tenho um S26 Ultra”, “lembra que eu prefiro respostas curtas”). O AuGPT usa isso quando ajuda a responder. Para tirar: <b>“esquece que…”</b>. Fica só no celular.</p>
+      ${campo('Usar a memória nas respostas', '', chave('chMemoria', cfg.memoriaLigada !== false))}
+      <div class="notas-busca"><input id="memNova" class="caixa-texto" placeholder="Adicionar: ex. Moro em Iconha-ES"></div>
+      <div class="lista-notas">${l.map((f) => `<div class="nota" data-mem="${f.id}"><div class="nota-corpo"><p contenteditable="true" data-editar="${f.id}">${esc(f.texto)}</p><small>${new Date(f.atualizada).toLocaleDateString('pt-BR')}${f.origem === 'chat' ? ' · pelo chat' : ''}</small></div><button class="tr-apagar" data-apagar="${f.id}" type="button" aria-label="Apagar">×</button></div>`).join('') || '<p class="vazio">Nada guardado ainda.</p>'}</div>
+      ${l.length ? '<button class="botao pequeno perigo" id="memLimpar" type="button">Esquecer tudo</button>' : ''}`;
+    $('chMemoria').onchange = (e) => { cfg.memoriaLigada = e.target.checked; salvarCfg(); };
+    $('memNova').onkeydown = async (e) => { if (e.key === 'Enter' && e.target.value.trim()) { await M.salvar({ texto: e.target.value, origem: 'ajustes' }); redesenharFolha(); } };
+    el.querySelectorAll('[data-editar]').forEach((p) => (p.onblur = async () => { const t = p.textContent.trim(); if (t) await M.salvar({ id: p.dataset.editar, texto: t }); }));
+    el.querySelectorAll('[data-apagar]').forEach((b) => (b.onclick = async () => { await M.apagar(b.dataset.apagar); redesenharFolha(); }));
+    $('memLimpar')?.addEventListener('click', async () => { if (confirm('Esquecer tudo o que o AuGPT sabe sobre você?')) { await M.apagarTudo(); redesenharFolha(); } });
+  },
+};
+
 const paginaNotificacoes = {
   titulo: 'Resumo de notificações',
   async desenhar(el) {
@@ -790,5 +810,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, notificacoes: paginaNotificacoes, sobre: paginaSobre, execucoes: paginaExecucoes };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, notificacoes: paginaNotificacoes, memoria: paginaMemoria, sobre: paginaSobre, execucoes: paginaExecucoes };
 export { memoriaNecessaria };

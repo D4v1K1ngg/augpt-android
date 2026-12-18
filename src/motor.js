@@ -292,7 +292,11 @@ async function demo(mensagens, aoToken, opcoes = {}) {
   if (/AÇÕES no celular/.test(sistema)) {
     const t = ultima.toLowerCase();
     const amanha = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
-    const j = /lanterna/.test(t) ? { acao: 'lanterna', ligar: !/deslig/.test(t) }
+    const j = /lembra que eu/.test(t) ? { acao: 'memorizar', texto: 'Tem um Galaxy S26 Ultra' }
+      : /o que voce sabe|o que você sabe/.test(t) ? { acao: 'memoria' }
+      : /conversamos|a gente conversou|tinha gostado/.test(t) ? { acao: 'buscar_conversas', busca: 'fone' }
+      : /foto/.test(t) ? { acao: 'buscar_foto', busca: 'controle do ar-condicionado' }
+      : /lanterna/.test(t) ? { acao: 'lanterna', ligar: !/deslig/.test(t) }
       : /bateria/.test(t) ? { acao: 'estado_celular' }
       : /notifica|perdi/.test(t) ? { acao: 'notificacoes', horas: 24 }
       : /traduz/.test(t) ? { acao: 'traduzir', texto: 'Good morning, how are you?', para: 'português' }

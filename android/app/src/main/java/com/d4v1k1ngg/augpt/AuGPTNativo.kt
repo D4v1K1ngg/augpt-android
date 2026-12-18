@@ -493,6 +493,10 @@ class AuGPTNativo : Plugin() {
             g.iniciar()
             gravador = g
             arquivoGravacao = f
+            // gravação longa (reunião): serviço de microfone para continuar com a tela apagada
+            if (call.getBoolean("segundoPlano") == true) try {
+                androidx.core.content.ContextCompat.startForegroundService(context, android.content.Intent(context, ServicoGravacao::class.java))
+            } catch (_: Throwable) {}
             call.resolve()
         } catch (t: Throwable) {
             gravador = null
@@ -505,6 +509,7 @@ class AuGPTNativo : Plugin() {
     fun gravarParar(call: PluginCall) {
         val g = gravador ?: return call.reject("não está gravando")
         gravador = null
+        context.stopService(android.content.Intent(context, ServicoGravacao::class.java))
         escopo.launch {
             try {
                 val d = g.parar()
@@ -519,6 +524,7 @@ class AuGPTNativo : Plugin() {
     fun gravarCancelar(call: PluginCall) {
         gravador?.cancelar()
         gravador = null
+        context.stopService(android.content.Intent(context, ServicoGravacao::class.java))
         arquivoGravacao?.delete()
         call.resolve()
     }

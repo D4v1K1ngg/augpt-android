@@ -29,6 +29,8 @@ import * as notasMod from './notas.js';
 import { abrirNotas } from './ui/notas.js';
 import { abrirRecebido } from './ui/recebido.js';
 import { abrirTradutor, configurarTradutor } from './ui/tradutor.js';
+import { abrirGaleria, resultadosGaleria } from './ui/galeria.js';
+import * as memoria from './memoria.js';
 import * as ferramentas from './ferramentas.js';
 import { aparelho as infoAparelho } from './aparelho.js';
 import * as bib from './biblioteca.js';
@@ -111,6 +113,8 @@ $('gavetaBiblioteca').onclick = () => { fecharGaveta(); abrirBiblioteca(); };
 if (!sistemaNativo) window.__augptTeste = { receberCompartilhado: (d) => receberCompartilhado(d) };
 estado.enviarPedido = (pedido) => { if (estado.gerando) return aviso('Espere a resposta atual terminar'); entrada.value = ''; enviar(pedido); };
 configurarTradutor({ aoIA: (pedido) => { if (estado.gerando) return aviso('Espere a resposta atual terminar'); entrada.value = ''; enviar(pedido); } });
+window.addEventListener('augpt-abrir-conversa', (e) => abrirConversa(e.detail));
+$('gavetaGaleria').onclick = () => { fecharGaveta(); abrirGaleria(); };
 $('gavetaTradutor').onclick = () => { fecharGaveta(); abrirTradutor(); };
 $('gavetaNotas').onclick = () => { fecharGaveta(); abrirNotas(); };
 
@@ -353,6 +357,7 @@ const ICONE_ACAO = {
   musica: '<svg viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>',
   app: '<svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>',
   nota: '<svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4M8 12h8M8 16h6"/></svg>',
+  memoria: '<svg viewBox="0 0 24 24"><path d="M12 4a6 6 0 0 0-6 6c0 2 1 3.5 2 4.5V18h8v-3.5c1-1 2-2.5 2-4.5a6 6 0 0 0-6-6z"/><path d="M9 21h6"/></svg>',
   lanterna: '<svg viewBox="0 0 24 24"><path d="M8 2h8v5l-2 3v11h-4V10L8 7z"/><path d="M12 13v2"/></svg>',
   som: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12"/></svg>',
   ajustes: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg>',
@@ -381,6 +386,74 @@ function cartaoAcao(m) {
     return d;
   }
 
+  if (a.tipo === 'galeria') {
+    d.classList.add('cartao-galeria');
+    resultadosGaleria(d, a.busca, {
+      anexar: async (foto) => {
+        try {
+          const c = await ferramentas.Ferramentas.galeriaCopiar({ id: foto.id });
+          pendentes.push(await anexos.preparar(await arquivoComoFile(c.caminho, c.nome, 'image/jpeg')));
+          desenharAnexos();
+          aviso('Foto anexada: escreva o que quer saber');
+          entrada.focus();
+        } catch (e) { aviso(e.message, 4000); }
+      },
+    });
+    return d;
+  }
+  if (a.tipo === 'memoria') {
+    const antigos = (a.antigos || []).filter((x) => !a.resolvido);
+    d.innerHTML = `<div class="acao-cab"><span class="acao-ic">${ICONE_ACAO.memoria}</span><b>${a.desfeito ? 'Não guardado' : 'Guardado na memória'}</b></div>
+      <p class="acao-linha">“${esc(a.texto)}”</p>
+      ${antigos.length && !a.desfeito ? `<p class="acao-aviso">Parecido com o que eu já sabia:</p>${antigos.map((x) => `<p class="acao-linha">“${esc(x.texto)}”</p>`).join('')}` : ''}
+      ${a.desfeito ? '' : `<div class="botoes">${antigos.length ? '<button class="botao pequeno" data-m="substituir" type="button">Substituir o antigo</button><button class="botao pequeno secundario" data-m="manter" type="button">Manter os dois</button>' : ''}
+      <button class="botao pequeno secundario" data-m="ver" type="button">Ver memória</button><button class="botao pequeno secundario" data-m="desfazer" type="button">Desfazer</button></div>`}`;
+    d.onclick = async (e) => {
+      const b = e.target.closest('[data-m]');
+      if (!b) return;
+      if (b.dataset.m === 'ver') return abrirAjustes('memoria');
+      if (b.dataset.m === 'desfazer') { await memoria.apagar(a.id); a.desfeito = true; }
+      if (b.dataset.m === 'substituir') { for (const x of a.antigos || []) await memoria.apagar(x.id); a.resolvido = true; aviso('Substituído'); }
+      if (b.dataset.m === 'manter') a.resolvido = true;
+      conv.salvar(atual).catch(() => {});
+      d.replaceWith(cartaoAcao(m));
+    };
+    return d;
+  }
+  if (a.tipo === 'esquecido' || a.tipo === 'abrirMemoria') {
+    d.innerHTML = `<div class="botoes">${a.tipo === 'esquecido' ? '<button class="botao pequeno secundario" data-m="volta" type="button">Desfazer</button>' : ''}<button class="botao pequeno secundario" data-m="ver" type="button">Ver memória</button></div>`;
+    d.onclick = async (e) => {
+      const b = e.target.closest('[data-m]');
+      if (!b) return;
+      if (b.dataset.m === 'ver') return abrirAjustes('memoria');
+      await memoria.salvar({ texto: a.texto, origem: 'chat' });
+      aviso('Lembrei de novo');
+      b.remove();
+    };
+    return d;
+  }
+  if (a.tipo === 'conversas') {
+    d.innerHTML = `<p class="acao-aviso">Conversas encontradas</p>${a.lista.map((c) => `<button class="item-exec" data-conv="${esc(c.id)}" type="button"><span class="txt"><b>${esc(c.titulo)}</b><small>${new Date(c.atualizada).toLocaleDateString('pt-BR')}</small></span>${ICONES.direita}</button>`).join('')}`;
+    d.onclick = (e) => { const b = e.target.closest('[data-conv]'); if (b) abrirConversa(b.dataset.conv); };
+    return d;
+  }
+  if (a.tipo === 'tarefas') {
+    d.innerHTML = `<div class="acao-cab"><span class="acao-ic">${ICONE_ACAO.nota}</span><b>Tarefas da reunião</b></div>
+      ${a.itens.map((t, i) => `<label class="tarefa-item"><input type="checkbox" data-i="${i}" ${a.salvas ? 'disabled' : 'checked'}><span>${esc(t.texto)}${t.quem ? ` <small>· ${esc(t.quem)}</small>` : ''}${t.data ? ` <small>· até ${esc(new Date(`${t.data}T${t.hora || '09:00'}`).toLocaleDateString('pt-BR'))}</small>` : ''}</span></label>`).join('')}
+      ${a.salvas ? '<p class="acao-estado ok">Salvas em Notas ✓</p>' : '<div class="botoes"><button class="botao pequeno" data-t="salvar" type="button">Salvar as marcadas em Notas</button></div>'}`;
+    d.querySelector('[data-t=salvar]')?.addEventListener('click', async () => {
+      const marcadas = [...d.querySelectorAll('input[data-i]:checked')].map((c) => a.itens[Number(c.dataset.i)]);
+      for (const t of marcadas) {
+        const quando = t.data ? new Date(`${t.data}T${/^\d{1,2}:\d{2}$/.test(t.hora || '') ? t.hora : '09:00'}`).getTime() : 0;
+        await notasMod.salvar({ texto: `${t.texto}${t.quem ? ` (${t.quem})` : ''}`, categoria: 'Trabalho', lembrete: quando > Date.now() ? { quando, repetir: 'nao' } : null, origem: 'chat' });
+      }
+      a.salvas = true;
+      conv.salvar(atual).catch(() => {});
+      aviso(`${marcadas.length} tarefa${marcadas.length === 1 ? '' : 's'} em Notas`);
+      d.replaceWith(cartaoAcao(m));
+    });
+    return d;
+  }
   if (a.tipo === 'permissaoNotif' || a.tipo === 'digitalizar' || a.tipo === 'traducao') {
     const rot = a.tipo === 'permissaoNotif' ? 'Liberar acesso às notificações' : a.tipo === 'digitalizar' ? 'Abrir o scanner' : 'Abrir no tradutor';
     d.innerHTML = `<div class="botoes"><button class="botao pequeno" type="button">${rot}</button>${a.tipo === 'traducao' ? '<button class="botao pequeno secundario" data-copiar type="button">Copiar</button>' : ''}</div>`;
@@ -608,6 +681,8 @@ $('menuAnexo').onclick = async (e) => {
   if (tipo === 'colar') return colarAreaTransferencia();
   if (tipo === 'gravar') return gravarAnexo();
   if (tipo === 'digitalizar') return digitalizarDocumento();
+  if (tipo === 'reuniao') return gravarReuniao();
+  if (tipo === 'video') return anexarVideo();
   const arquivos = await anexos.escolher(tipo);
   for (const f of arquivos) {
     if (pendentes.length >= 6) { aviso('No máximo 6 anexos por mensagem'); break; }
@@ -874,11 +949,17 @@ async function enviar(texto) {
     await segundoPlano.iniciar();
     let blocoPensa = null;
     let inicioPensa = 0;
-    const r = await responder(texto, atual.mensagens, {
+    // vídeo: diz ao modelo que as imagens são quadros e o áudio é a trilha do vídeo
+    const vid = audiosPend.find((a) => a.video) || (imagensPend.some((a) => a.video) ? { video: { nome: imagensPend.find((a) => a.video).video } } : null);
+    const perguntaModelo = vid
+      ? `${texto || 'O que acontece neste vídeo?'}\n\n(Anexei o vídeo “${vid.video.nome}”${vid.video.duracao ? `, ${Math.round(vid.video.duracao)} s` : ''}: as imagens são quadros do vídeo em ordem, em grades 2x2 com o tempo no canto de cada quadro${audiosPend.some((a) => a.video) ? '; o áudio é a trilha do vídeo' : ''}.)`
+      : texto;
+    const r = await responder(perguntaModelo, atual.mensagens, {
       modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
-      audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt })),
+      audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
+      conversaId: atual.id,
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); },
       pensamento: (t) => {
@@ -961,12 +1042,12 @@ const gravacao = {
     if (this.resolver) return null;
     if (!(await pedirMicrofone())) { aviso('Sem permissão do microfone.'); return null; }
     calar();
-    try { await Nativo.gravarIniciar(); } catch (e) { aviso(e.message, 4000); return null; }
+    try { await Nativo.gravarIniciar({ segundoPlano: modo === 'reuniao' }); } catch (e) { aviso(e.message, 4000); return null; }
     const barra = $('barraGravacao');
     const t0 = performance.now();
     let falou = false;
     let silencioDesde = 0;
-    $('gravModo').textContent = { anexo: 'gravando', ditado: 'ditado offline', conversa: '' }[modo] || '';
+    $('gravModo').textContent = { anexo: 'gravando', ditado: 'ditado offline', conversa: '', reuniao: 'reunião · pode apagar a tela' }[modo] || '';
     barra.hidden = modo === 'conversa';
     const ouvinte = await Nativo.addListener('gravarNivel', (d) => {
       const n = Number(d.nivel) || 0;
@@ -974,7 +1055,7 @@ const gravacao = {
       $('vozOrbe')?.style.setProperty('--nivel', String(Math.min(1, n * 1.6)));
       const s = (performance.now() - t0) / 1000;
       $('gravTempo').textContent = fmtTempo(s);
-      if (s > 600) this.parar(); // no máximo 10 min
+      if (s > (modo === 'reuniao' ? 5400 : 600)) this.parar(); // no máximo 10 min (reunião: 90 min)
       if (autoParar) {
         if (n > 0.07) { falou = true; silencioDesde = 0; } else if (falou) {
           silencioDesde ||= performance.now();
@@ -1012,6 +1093,55 @@ async function gravarAnexo() {
     pendentes.push(await anexos.deGravacao(r.caminho, r.duracao));
     desenharAnexos();
   } catch (e) { aviso(e.message, 4000); }
+}
+
+/** Gravador de reunião: grava (até 90 min, com a tela apagada) e já manda transcrever, resumir e tirar as tarefas. */
+async function gravarReuniao() {
+  const m = await modeloParaAudio();
+  if (!m) return aviso('Para ouvir a gravação, baixe um Gemma 4 (E2B ou E4B) em Ajustes → Modelos.', 5000);
+  const r = await gravacao.comecar({ modo: 'reuniao' });
+  if (!r) return;
+  if (r.duracao < 2) return aviso('Gravação curta demais');
+  try {
+    const a = await anexos.deGravacao(r.caminho, r.duracao);
+    a.nome = `Reunião ${new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })} (${a.duracaoTxt})`;
+    a.reuniao = true;
+    pendentes.push(a);
+    desenharAnexos();
+    if (r.duracao > 300) aviso('Transcrever leva alguns minutos (cerca de 1/4 do tempo gravado). Pode sair do app.', 6000);
+    entrada.value = '';
+    enviar(PEDIDO_REUNIAO);
+  } catch (e) { aviso(e.message, 4000); }
+}
+const PEDIDO_REUNIAO = 'Resuma esta reunião: assuntos, decisões e tarefas (quem faz o quê e até quando).';
+
+/** Vídeo: quadros em grades 2x2 (o Gemma vê) + a trilha de áudio (o Gemma ouve). */
+async function anexarVideo() {
+  if (!motor.nativo) return aviso('Vídeo só funciona no app instalado.');
+  let ouvinte = null;
+  try {
+    ouvinte = await ferramentas.Ferramentas.addListener('videoEstado', (e) => aviso(e.texto, 2500));
+    const r = await ferramentas.Ferramentas.videoEscolher();
+    const grades = Array.from(r.grades || []);
+    for (const [i, g] of grades.entries()) {
+      const f = await arquivoComoFile(g, `${r.nome} — quadros ${i + 1}.jpg`, 'image/jpeg');
+      const img = await anexos.preparar(f);
+      img.video = r.nome;
+      pendentes.push(img);
+    }
+    const ped = Array.from(r.pedacos || []);
+    if (ped.length) {
+      const d = r.duracaoAudio || r.duracao;
+      pendentes.push({ tipo: 'audio', id: r.id, nome: `Áudio de ${r.nome}`, caminho: '', uri: '', pedacos: ped, duracao: d, duracaoTxt: `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`, video: { nome: r.nome, duracao: r.duracao, quadros: r.quadros } });
+    }
+    desenharAnexos();
+    aviso(`Vídeo pronto: ${r.quadros} quadros${ped.length ? ' + áudio' : ' (sem áudio)'}. Escreva o que quer saber.`, 4000);
+    entrada.focus();
+  } catch (e) {
+    if (!/cancel/i.test(e.message || '')) aviso(e.message, 5000);
+  } finally {
+    ouvinte?.remove?.();
+  }
 }
 
 /** Ditado offline: grava, o Gemma 4 transcreve. */

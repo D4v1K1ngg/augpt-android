@@ -41,6 +41,10 @@ const PADROES = [
   /\b(notificac\w+|o que (eu )?perdi|mensagens? nova|quem me mandou|o que chegou)\b/,
   /\b(traduz\w*|traducao|como (se )?(diz|fala|escreve) .* em [a-z]+|em ingles|em espanhol)\b/,
   /\b(digitaliz\w*|escane\w*|scanner|scanear|escanear)\b/,
+  // memória pessoal, conversas antigas e galeria
+  /(^|\b)(lembr(a|e) (que|disso|dessa|desse)|guarda (que eu|isso sobre mim|sobre mim)|memoriza\w*|nao esquece (que|disso)|esquece (que|isso|o que|aquilo|essa)|o que voce (sabe|lembra) (sobre|de) mim)\b/,
+  /\b(a gente (conversou|falou)|(conversamos|falamos) sobre|que (eu )?(tinha )?(gostado|gostei)|naquela conversa|voce me (disse|falou|recomendou|indicou)|ja (te )?perguntei)\b/,
+  /\b(acha|ache|procura|procure|encontra|encontre|busca|busque|cade|mostra) (a |uma |as |umas |aquela |minhas? )?fotos?\b|\bna (minha )?galeria\b/,
 ];
 
 /** Regra rápida: a frase parece um pedido de ação no celular? */
@@ -85,10 +89,16 @@ Responda SOMENTE com JSON, um destes formatos:
 {"acao":"notificacoes","horas":24}   (resumir notificações, "o que eu perdi", mensagens novas)
 {"acao":"traduzir","texto":"o texto exato a traduzir","para":"idioma de destino em português"}
 {"acao":"digitalizar"}   (escanear/digitalizar um documento com a câmera)
+{"acao":"memorizar","texto":"o fato sobre o usuário, curto, sem 'o usuário' (ex.: 'Tem um Galaxy S26 Ultra', 'Prefere respostas curtas', 'Mora em Iconha-ES')"}
+{"acao":"esquecer","busca":"o que esquecer"}
+{"acao":"memoria"}   (o que você sabe / lembra sobre mim)
+{"acao":"buscar_conversas","busca":"o assunto procurado nas conversas antigas"}   ("o que a gente conversou sobre…", "qual era aquele … que eu tinha gostado?")
+{"acao":"buscar_foto","busca":"o que aparece na foto procurada"}   (procurar foto na galeria do celular)
 {"acao":"nenhuma"}   (quando NÃO é um pedido para fazer algo no celular)
 Regras: datas relativas ("amanhã", "sexta", "daqui 2 horas") viram datas e horas reais a partir de agora.
 "Me lembra de X às 18h" e "me avisa…" são lembrete; "todo dia 5" é mensal no dia 5; sem hora dita, use 09:00.
 "Anota que…", "guarda que…", "adiciona na lista…" são nota.
+"Lembra que eu…" / "guarda que eu…" sem dia e hora para avisar é memorizar (um fato sobre o usuário); com dia/hora para avisar é lembrete.
 categoria: uma de Tarefas, Compras, Trabalho, Estudos, Casa, Ideias, Saúde, Finanças, Pessoal, Outros. Mensagem: escreva o texto em primeira pessoa, como o usuário mandaria, sem inventar nada.
 App padrão de mensagem: whatsapp.`;
 
@@ -207,6 +217,11 @@ export async function preparar(j) {
     return { tipo: 'controle', icone: a === 'lanterna' ? 'lanterna' : a === 'painel' ? 'ajustes' : 'som', titulo, linhas, auto: true, nativo: { tipo: 'controle', controle: params } };
   }
   if (a === 'estado_celular') return { leitura: 'estado' };
+  if (a === 'memorizar') return String(j.texto || '').trim() ? { leitura: 'memorizar', texto: String(j.texto).trim() } : null;
+  if (a === 'esquecer') return { leitura: 'esquecer', busca: String(j.busca || '') };
+  if (a === 'memoria') return { leitura: 'memoria' };
+  if (a === 'buscar_conversas') return { leitura: 'conversas', busca: String(j.busca || '') };
+  if (a === 'buscar_foto') return { leitura: 'foto', busca: String(j.busca || '') };
   if (a === 'notificacoes') return { leitura: 'notificacoes', horas: Math.max(1, Math.min(48, Number(j.horas) || 24)) };
   if (a === 'traduzir') return { leitura: 'traduzir', texto: String(j.texto || ''), para: ferramentas.codigoIdioma(j.para || 'português') };
   if (a === 'digitalizar') return { leitura: 'digitalizar' };

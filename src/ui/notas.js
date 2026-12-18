@@ -6,7 +6,7 @@ import { $, aviso, cfg, ouvir, ICONES } from '../estado.js';
 import { esc } from '../md.js';
 import * as notas from '../notas.js';
 import { Sistema, nativo } from '../sistema.js';
-import { abrirFolha, empurrar, voltarFolha, folhaAberta, paginaAtual, redesenharFolha } from './folha.js';
+import { abrirFolha, empurrar, voltarFolha, folhaAberta, paginaAtual, redesenharFolha, fecharFolha } from './folha.js';
 
 let aba = 'pendentes';
 let busca = '';
@@ -124,7 +124,9 @@ function paginaEditar(id) {
           ${n ? `<button class="botao secundario" id="nFeita" type="button">${n.feito ? 'Desmarcar feita' : 'Marcar como feita'}</button>` : ''}
         </div>
         ${n ? `<p class="ajuda">Criada ${new Date(n.criada).toLocaleString('pt-BR')}${n.origem === 'chat' ? ' pelo chat' : n.origem === 'compartilhado' ? ' de um app compartilhado' : ''}</p>
-        <button class="botao pequeno perigo" id="nApagar" type="button">Apagar</button>` : ''}`;
+        <button class="botao pequeno perigo" id="nApagar" type="button">Apagar</button>
+        <div id="nRelacionados"></div>` : ''}`;
+      if (n) relacionados(n).then((h) => { if ($('nRelacionados')) $('nRelacionados').innerHTML = h; ligarRelacionados(); }).catch(() => {});
       $('nLembra').onchange = (e) => { $('nLembreteCampos').hidden = !e.target.checked; };
       $('nSalvar').onclick = async () => {
         const texto = $('nTexto').value.trim();
@@ -151,6 +153,26 @@ function paginaEditar(id) {
       } else setTimeout(() => $('nTexto')?.focus(), 200);
     },
   };
+}
+
+/** Notas, conversas e trechos da Biblioteca ligados a esta nota (pelo sentido). */
+async function relacionados(n) {
+  const [outras, conversas, bibs] = await Promise.all([
+    notas.buscar(n.texto, 4).then((l) => l.filter((x) => x.id !== n.id).slice(0, 3)).catch(() => []),
+    import('../memoria.js').then((M) => M.buscarConversas(n.texto, { k: 4 })).catch(() => []),
+    import('../biblioteca.js').then(async (B) => { const cats = (await B.categorias()).map((c) => c.id); return cats.length ? B.buscar(n.texto, await B.categorias(), 3) : []; }).catch(() => []),
+  ]);
+  const conv = [...new Map(conversas.filter((c) => c.nota > 0.45).map((c) => [c.conversa.id, c.conversa])).values()].slice(0, 3);
+  const bib = (bibs || []).filter((b) => (b.nota ?? 1) > 0.45).slice(0, 2);
+  if (!outras.length && !conv.length && !bib.length) return '';
+  return `<h3>Relacionados</h3>
+    ${outras.map((o) => `<button class="item-exec" data-rel-nota="${o.id}" type="button"><span class="txt"><b>📝 ${esc(notas.tituloDe(o.texto))}</b><small>${esc(o.categoria)}</small></span></button>`).join('')}
+    ${conv.map((c) => `<button class="item-exec" data-rel-conv="${esc(c.id)}" type="button"><span class="txt"><b>💬 ${esc(c.titulo)}</b><small>conversa de ${new Date(c.atualizada).toLocaleDateString('pt-BR')}</small></span></button>`).join('')}
+    ${bib.map((b) => `<div class="item-exec"><span class="txt"><b>📚 ${esc(b.docNome || 'Biblioteca')}</b><small>${esc(b.catNome || '')}</small><small>${esc(String(b.texto || '').slice(0, 120))}…</small></span></div>`).join('')}`;
+}
+function ligarRelacionados() {
+  document.querySelectorAll('[data-rel-nota]').forEach((b) => (b.onclick = () => empurrar(paginaEditar(b.dataset.relNota))));
+  document.querySelectorAll('[data-rel-conv]').forEach((b) => (b.onclick = () => { fecharFolha(); window.dispatchEvent(new CustomEvent('augpt-abrir-conversa', { detail: b.dataset.relConv })); }));
 }
 
 /** Abre a tela (opcionalmente já editando uma nota). */
