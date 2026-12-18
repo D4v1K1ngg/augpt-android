@@ -18,7 +18,7 @@ import * as visaoClip from '../visao.js';
 import * as acoesCel from '../acoes.js';
 import { abrirAtualizacao } from './atualizacao.js';
 import { paginaExecucoes } from './execucoes.js';
-import { abrirFolha, empurrar, redesenharFolha, paginaAtual, fecharFolha } from './folha.js';
+import { abrirFolha, empurrar, redesenharFolha, paginaAtual, fecharFolha, voltarFolha } from './folha.js';
 
 let acoes = {}; // vindas do main: trocarModelo, prepararSearxng, limparConversas
 export const configurarAjustes = (a) => { acoes = a; };
@@ -59,6 +59,7 @@ const SECOES = [
   ['imagens', 'Imagens', 'Detalhe e identificação de fotos', ICONES.imagem],
   ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app || ICONES.raio],
   ['atalhos', 'Widget e atalhos', 'Tela inicial, botão lateral, barra de notificações', ICONES.raio || ICONES.app],
+  ['rotinas', 'Rotinas', '“Bom dia” e outras sequências de pedidos', ICONES.raio || ICONES.app],
   ['memoria', 'Memória', 'O que o AuGPT sabe sobre você', ICONES.lampada || ICONES.info],
   ['notificacoes', 'Resumo de notificações', '“O que eu perdi?” · tudo fica no celular', ICONES.sino || ICONES.info],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
@@ -539,6 +540,58 @@ const paginaAtalhos = {
   },
 };
 
+const paginaRotinas = {
+  titulo: 'Rotinas',
+  async desenhar(el) {
+    const R = await import('../rotinas.js');
+    const l = R.lista();
+    el.innerHTML = `
+      <p class="ajuda">Uma rotina é uma sequência de pedidos que roda com uma frase (“bom dia”) ou num horário. Com horário, o celular avisa e, ao tocar, a rotina roda (o modelo roda dentro do app).</p>
+      <div class="lista-notas">${l.map((r) => `<div class="nota" data-rot="${r.id}"><div class="nota-corpo"><p><b>${esc(r.nome)}</b></p>
+        <small>${r.frase ? `<span class="nota-cat">“${esc(r.frase)}”</span>` : ''}${r.hora ? `<span class="nota-quando">⏰ ${esc(r.hora)} · ${r.dias?.length && r.dias.length < 7 ? r.dias.map((d) => R.DIAS[d]).join(' ') : 'todo dia'}</span>` : ''}<span>${r.passos.length} passo${r.passos.length === 1 ? '' : 's'}</span>${r.ligada === false ? '<span>desligada</span>' : ''}</small></div>
+        <button class="botao pequeno secundario" data-rodar="${r.id}" type="button">Rodar</button></div>`).join('') || '<p class="vazio">Nenhuma rotina ainda.</p>'}</div>
+      <button class="botao nova-nota" id="rotNova" type="button">${ICONES.lapis} Nova rotina</button>
+      ${l.length < 3 ? `<h3>Exemplos</h3>${R.EXEMPLOS.filter((e) => !l.some((r) => r.nome === e.nome)).map((e, i) => `<button class="item-exec" data-exemplo="${i}" type="button"><span class="txt"><b>${esc(e.nome)}</b><small>“${esc(e.frase)}” · ${e.passos.length} passos</small></span>${ICONES.direita}</button>`).join('')}` : ''}`;
+    el.querySelectorAll('[data-rodar]').forEach((b) => (b.onclick = (e) => { e.stopPropagation(); fecharFolha(); estado.rodarRotina?.(R.pegar(b.dataset.rodar)); }));
+    el.querySelectorAll('[data-rot]').forEach((b) => (b.onclick = () => empurrar(paginaEditarRotina(R.pegar(b.dataset.rot)))));
+    el.querySelectorAll('[data-exemplo]').forEach((b) => (b.onclick = () => empurrar(paginaEditarRotina({ ...R.EXEMPLOS.filter((e) => !l.some((r) => r.nome === e.nome))[Number(b.dataset.exemplo)] }))));
+    $('rotNova').onclick = () => empurrar(paginaEditarRotina({ nome: '', frase: '', hora: '', dias: [], passos: [''] }));
+  },
+};
+
+function paginaEditarRotina(r) {
+  return {
+    titulo: r.id ? 'Editar rotina' : 'Nova rotina',
+    async desenhar(el) {
+      const R = await import('../rotinas.js');
+      el.innerHTML = `
+        <div class="campo"><label>Nome</label><input id="rtNome" class="seletor-campo" value="${esc(r.nome || '')}" placeholder="Bom dia"></div>
+        <div class="campo"><label>Frase que dispara<small>Escrita ou falada no chat</small></label><input id="rtFrase" class="seletor-campo" value="${esc(r.frase || '')}" placeholder="bom dia"></div>
+        <div class="campo"><label>Horário<small>Opcional: avisa e roda ao tocar</small></label><input id="rtHora" class="seletor-campo" type="time" value="${esc(r.hora || '')}"></div>
+        <div class="segmentado rt-dias">${R.DIAS.map((d, i) => `<button type="button" data-dia="${i}" class="${(r.dias || []).includes(i) ? 'sel' : ''}">${d}</button>`).join('')}</div>
+        <p class="ajuda">Dias em que o horário avisa (sem nenhum marcado = todo dia). A frase funciona sempre.</p>
+        <h3>Passos (um pedido por linha)</h3>
+        <textarea id="rtPassos" class="caixa-texto" rows="6" placeholder="Quais são meus compromissos de hoje?">${esc((r.passos || []).join('\n'))}</textarea>
+        ${campo('Ligada', '', chave('rtLigada', r.ligada !== false))}
+        <div class="grade-botoes"><button class="botao" id="rtSalvar" type="button">Salvar</button>${r.id ? '<button class="botao secundario" id="rtRodar" type="button">Rodar agora</button>' : ''}</div>
+        ${r.id ? '<button class="botao pequeno perigo" id="rtApagar" type="button">Apagar</button>' : ''}`;
+      const dias = new Set(r.dias || []);
+      el.querySelectorAll('[data-dia]').forEach((b) => (b.onclick = () => { const d = Number(b.dataset.dia); if (dias.has(d)) dias.delete(d); else dias.add(d); b.classList.toggle('sel'); }));
+      const ler = () => ({ ...r, nome: $('rtNome').value.trim() || $('rtFrase').value.trim() || 'Rotina', frase: $('rtFrase').value.trim(), hora: $('rtHora').value, dias: [...dias].sort(), passos: $('rtPassos').value.split('\n'), ligada: $('rtLigada').checked });
+      $('rtSalvar').onclick = async () => {
+        const n = ler();
+        if (!n.passos.some((p) => p.trim())) return aviso('Escreva pelo menos um passo');
+        if (!n.frase && !n.hora) return aviso('Escolha uma frase ou um horário');
+        await R.salvar(n);
+        aviso('Rotina salva');
+        voltarFolha();
+      };
+      $('rtRodar')?.addEventListener('click', async () => { const n = await R.salvar(ler()); fecharFolha(); estado.rodarRotina?.(n); });
+      $('rtApagar')?.addEventListener('click', async () => { if (confirm('Apagar esta rotina?')) { await R.apagar(r.id); voltarFolha(); } });
+    },
+  };
+}
+
 const paginaMemoria = {
   titulo: 'Memória',
   async desenhar(el) {
@@ -810,5 +863,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, notificacoes: paginaNotificacoes, memoria: paginaMemoria, sobre: paginaSobre, execucoes: paginaExecucoes };
+const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, notificacoes: paginaNotificacoes, memoria: paginaMemoria, rotinas: paginaRotinas, sobre: paginaSobre, execucoes: paginaExecucoes };
 export { memoriaNecessaria };

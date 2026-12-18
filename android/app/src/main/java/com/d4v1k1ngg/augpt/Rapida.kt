@@ -232,7 +232,7 @@ class WidgetAuGPT : AppWidgetProvider() {
 
         private fun textoLembretes(ctx: Context): String {
             val agora = System.currentTimeMillis()
-            val prox = Lembretes.lista(ctx).filter { it.optString("tipo") != "resumo" && it.optLong("quando") >= agora - 60_000 }
+            val prox = Lembretes.lista(ctx).filter { it.optString("tipo") == "lembrete" && it.optLong("quando") >= agora - 60_000 }
                 .sortedBy { it.optLong("quando") }.take(3)
             if (prox.isEmpty()) return "Sem lembretes próximos"
             val hoje = Calendar.getInstance()

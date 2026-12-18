@@ -25,6 +25,8 @@ import { Capacitor } from '@capacitor/core';
 import { Nativo } from './nativo.js';
 import * as acoes from './acoes.js';
 import * as registro from './registro.js';
+import * as pipo from './pipo.js';
+import * as rotinas from './rotinas.js';
 import * as notasMod from './notas.js';
 import { abrirNotas } from './ui/notas.js';
 import { abrirRecebido } from './ui/recebido.js';
@@ -193,6 +195,8 @@ async function boasVindas() {
   const c = $('conversa');
   const m = modeloAtual();
   const temModelo = m && (await motor.baixado(m)) > 0;
+  // enquanto esperava, uma mensagem já foi enviada (ex.: rotina, widget): não cobre a conversa
+  if (atual.mensagens.length || estado.gerando) return;
   if (!temModelo) {
     const a = await aparelho();
     const rec = recomendar(todosModelos(), a);
@@ -303,6 +307,12 @@ function cartoesFontes(fontes) {
   return d;
 }
 
+/** A resposta sugeriu criar um lembrete ("Quer que eu crie um lembrete para a reunião de sexta?")? */
+function sugestaoLembrete(t) {
+  const x = /crie (um )?lembrete (para|de|sobre) ([^?\n]{4,140})\?/i.exec(String(t || ''));
+  return x ? x[3].trim() : '';
+}
+
 function barraAcoes(m) {
   const d = document.createElement('div');
   d.className = 'acoes';
@@ -311,7 +321,8 @@ function barraAcoes(m) {
     <button class="icone" data-a="copiar" aria-label="Copiar">${ICONES.copiar}</button>
     <button class="icone" data-a="compartilhar" aria-label="Compartilhar">${ICONES.compartilhar}</button>
     ${ultima ? `<button class="icone" data-a="refazer" aria-label="Refazer">${ICONES.refazer}</button>` : ''}
-    <span class="info">${m.info ? esc(m.info) : ''}</span>`;
+    <span class="info">${m.info ? esc(m.info) : ''}</span>
+    ${ultima && sugestaoLembrete(m.content) ? `<button class="chip-sugestao" data-a="sugestao" type="button">⏰ Criar lembrete</button>` : ''}`;
   d.onclick = async (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'falar') {
@@ -322,6 +333,7 @@ function barraAcoes(m) {
       delete d.dataset.falando;
     }
     if (a === 'copiar') { await navigator.clipboard?.writeText(m.content).catch(() => {}); aviso('Copiado'); }
+    if (a === 'sugestao' && !estado.gerando) { e.target.closest('[data-a]').remove(); enviar(`Sim, crie um lembrete para ${sugestaoLembrete(m.content)}`); }
     if (a === 'compartilhar') compartilharResposta(m);
     if (a === 'refazer' && !estado.gerando) {
       const anterior = atual.mensagens[atual.mensagens.length - 2];
@@ -872,6 +884,9 @@ async function enviar(texto) {
   ultimoCorte = false;
   texto = String(texto || '').trim();
   if ((!texto && !pendentes.length) || estado.gerando) return;
+  // a frase é o gatilho de uma rotina ("bom dia")? roda a sequência
+  const rot = !pendentes.length && !estado.emRotina ? rotinas.porFrase(texto) : null;
+  if (rot) return rodarRotina(rot);
   const imagensPend = pendentes.filter((a) => a.tipo === 'imagem');
   // fotos: usa o melhor modelo de visão baixado (E4B acerta bem mais que o E2B), se o ajuste estiver ligado
   const mFotos = imagensPend.length ? await modeloParaFotos() : null;
@@ -924,6 +939,7 @@ async function enviar(texto) {
   const inicio = performance.now();
   let parcial = '';
   let quadro = 0;
+  pipo.sentir('pensando');
   registro.comecar({
     conversa: atual, pedido: texto, anexos: anexosMsg, modelo: (mFotos || mAudio || modeloAtual())?.nome || cfg.modelo,
     ajustes: { modo: cfg.modo, profundidade: cfg.profundidade, think: !!cfg.pensar, contexto: cfg.contexto, mtp: cfg.mtp, gpu: cfg.gpu, biblioteca: !!cfg.bibliotecaLigada, geracao: geracaoDe(modeloAtual()) },
@@ -961,7 +977,7 @@ async function enviar(texto) {
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
       conversaId: atual.id,
     }, {
-      etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); },
+      etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); pipo.etapa(n); },
       pensamento: (t) => {
         if (!blocoPensa) {
           inicioPensa = performance.now();
@@ -980,6 +996,7 @@ async function enviar(texto) {
     });
     const seg = (performance.now() - inicio) / 1000;
     cockpit.fim(seg);
+    pipo.terminou();
     registrarVelocidade(motor.modeloCarregado(), r.porSegundo);
     ultimoCorte = !!r.uso?.cortou;
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
@@ -1009,6 +1026,7 @@ async function enviar(texto) {
     fimRegistro = { resultado: r.parado ? 'parado' : 'concluido', resposta: final, fontes: r.fontes, uso: r.uso, info };
   } catch (e) {
     fimRegistro = { resultado: 'erro', erro: e, resposta: parcial };
+    if (!/interromp|parad|cancel/i.test(e?.message || '')) pipo.errou(); else pipo.sentir('neutro');
     console.error(e);
     caixa.classList.remove('cursor');
     caixa.innerHTML = `<p class="erro">${esc(e.message || String(e))}</p>`;
@@ -1026,6 +1044,26 @@ async function enviar(texto) {
   return r;
 }
 let respostaDoEnvio = '';
+
+/** Roda os passos de uma rotina, um depois do outro, numa conversa nova. Parar a resposta para a rotina. */
+async function rodarRotina(r) {
+  if (!r?.passos?.length || estado.emRotina) return;
+  if (estado.gerando) return aviso('Espere a resposta atual terminar');
+  estado.emRotina = true;
+  try {
+    novaConversa();
+    atual.titulo = `Rotina: ${r.nome}`;
+    aviso(`Rotina “${r.nome}”: ${r.passos.length} passo${r.passos.length === 1 ? '' : 's'}`, 2500);
+    for (const p of r.passos) {
+      const resp = await enviar(p);
+      if (!resp) break; // parou ou deu erro
+    }
+  } finally {
+    estado.emRotina = false;
+    rotinas.reagendarTodas().catch(() => {});
+  }
+}
+estado.rodarRotina = rodarRotina;
 
 /* ------------------------------ gravar do microfone ------------------------------ */
 
@@ -1314,6 +1352,7 @@ async function abrirTelaPedida(d) {
     if (tela === 'notas') abrirNotas();
     else if (tela === 'nova') { novaConversa(); entrada.focus(); }
     else if (tela === 'ditar') { if (!estado.gerando) $('btnMic').click(); }
+    else if (tela === 'rotina') { const r = rotinas.pegar(d.texto); if (r) await rodarRotina(r); else aviso('Essa rotina não existe mais'); }
     else if (tela === 'foto') $('menuAnexo').querySelector('[data-anexo="camera"]')?.click();
     else if (tela === 'perguntar' && d.texto) {
       if (estado.gerando) { entrada.value = d.texto; ajustarAltura(); aviso('Espere a resposta atual terminar e envie'); }
@@ -1473,7 +1512,7 @@ $('btnMic').onclick = async () => {
   }
   calar();
   const antes = entrada.value.trim();
-  const marcar = (on) => { btn.classList.toggle('ouvindo', on); $('orbe').classList.toggle('ouvindo', on); };
+  const marcar = (on) => { btn.classList.toggle('ouvindo', on); $('orbe').classList.toggle('ouvindo', on); pipo.sentir(on ? 'ouvindo' : 'neutro'); };
   marcar(true);
   try {
     await ouvir({
@@ -1563,6 +1602,8 @@ window.addEventListener('beforeunload', () => calar());
     Sistema.compartilhadoPegar().then(receberCompartilhado).catch(() => {});
     verificarAreaTransferencia();
   }
+  pipo.iniciar();
+  if (sistemaNativo) rotinas.reagendarTodas().catch(() => {});
   if (cfg.searxng !== 'off') prepararSearxng();
   // a pesquisa melhorada (se baixada) já fica pronta para a primeira pergunta
   embeddings.preCarregar().catch((e) => console.warn('[embeddings]', e));

@@ -168,7 +168,11 @@ object Lembretes {
     fun tocar(ctx: Context, id: String) {
         val item = item(ctx, id) ?: return
         criarCanais(ctx)
-        if (item.optString("tipo") == "resumo") mostrarResumo(ctx, item) else mostrarLembrete(ctx, item)
+        when (item.optString("tipo")) {
+            "resumo" -> mostrarResumo(ctx, item)
+            "rotina" -> mostrarRotina(ctx, item)
+            else -> mostrarLembrete(ctx, item)
+        }
         val repetir = item.optString("repetir", "nao")
         if (repetir != "nao") {
             var q = proxima(item.optLong("quando"), repetir)
@@ -200,6 +204,26 @@ object Lembretes {
         try { NotificationManagerCompat.from(ctx).notify(id.hashCode(), n) } catch (_: SecurityException) {}
     }
 
+    /** Hora de uma rotina: avisa; ao tocar, o app abre e roda a rotina. */
+    private fun mostrarRotina(ctx: Context, item: JSONObject) {
+        if (!podeNotificar(ctx)) return
+        val id = item.optString("id")
+        val i = Intent(ctx, MainActivity::class.java).putExtra("augptAbrir", "rotina").putExtra("augptTexto", id.removePrefix("rotina-"))
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(ctx, id.hashCode(), i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(ctx, CANAL)
+            .setSmallIcon(R.drawable.ic_notificacao)
+            .setContentTitle(item.optString("titulo").ifBlank { "Rotina" })
+            .setContentText(item.optString("texto").ifBlank { "Toque para rodar" })
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pi)
+            .setAutoCancel(true)
+            .addAction(0, "Rodar agora", pi)
+            .build()
+        try { NotificationManagerCompat.from(ctx).notify(id.hashCode(), n) } catch (_: SecurityException) {}
+    }
+
     private fun mostrarResumo(ctx: Context, item: JSONObject) {
         if (!podeNotificar(ctx)) return
         val hoje = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0) }
@@ -213,7 +237,7 @@ object Lembretes {
             linhas.add("📅 Agenda")
             eventos.take(6).forEach { linhas.add("• $it") }
         }
-        val doDia = lista(ctx).filter { it.optString("tipo") != "resumo" && it.optLong("quando") in ini until fim }.sortedBy { it.optLong("quando") }
+        val doDia = lista(ctx).filter { it.optString("tipo") == "lembrete" && it.optLong("quando") in ini until fim }.sortedBy { it.optLong("quando") }
         if (doDia.isNotEmpty()) {
             linhas.add("⏰ Lembretes")
             doDia.take(6).forEach { linhas.add("• ${hora.format(it.optLong("quando"))} ${it.optString("titulo")}") }

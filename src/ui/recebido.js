@@ -54,6 +54,10 @@ export function abrirRecebido(d, acoes) {
       });
       add('enviarPdf', 'Enviar PDF', 'WhatsApp, e-mail, Drive…', 'compartilhar', 'b-verde', () => Ferramentas.compartilharCaminho({ caminho: d.digitalizado.pdf, mime: 'application/pdf' }).catch((e) => aviso(e.message)));
     }
+    // tem data ou horário? oferece lembrete primeiro
+    if (tipo === 'texto' && /\b(amanh[ãa]|hoje|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|\d{1,2}\/\d{1,2}|\d{1,2}h\d{0,2}|\d{1,2}:\d{2}|semana que vem|m[êe]s que vem|prazo|vence|vencimento)\b/i.test(texto)) {
+      opcoes.unshift({ id: 'lembrete', rotulo: 'Criar lembrete', sub: 'Achei uma data no texto', ic: 'sino', cor: 'b-ouro', faz: () => acoes.enviar(`Crie um lembrete a partir deste texto (use a data e a hora que aparecem nele):\n\n${texto.slice(0, 600)}`, d) });
+    }
     if (tipo !== 'documento') add('nota', 'Salvar como nota', 'Em Notas, com lembrete se quiser', 'lapis', 'b-ciano', () => novaNotaCom(texto));
     add('biblioteca', 'Guardar na Biblioteca', 'Para consultar depois, offline', 'livro', 'b-laranja', () => empurrar(paginaGuardar(d, { texto, link, soLink, docs })));
   }

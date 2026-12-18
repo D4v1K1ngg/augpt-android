@@ -292,7 +292,8 @@ async function demo(mensagens, aoToken, opcoes = {}) {
   if (/AÇÕES no celular/.test(sistema)) {
     const t = ultima.toLowerCase();
     const amanha = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
-    const j = /lembra que eu/.test(t) ? { acao: 'memorizar', texto: 'Tem um Galaxy S26 Ultra' }
+    const j = /reuniao amanha/.test(t) ? { acao: 'lembrete', texto: 'Reunião com o cliente', data: new Date(Date.now() + 864e5).toISOString().slice(0, 10), hora: '15:00', repetir: 'nao', categoria: 'Trabalho' }
+      : /lembra que eu/.test(t) ? { acao: 'memorizar', texto: 'Tem um Galaxy S26 Ultra' }
       : /o que voce sabe|o que você sabe/.test(t) ? { acao: 'memoria' }
       : /conversamos|a gente conversou|tinha gostado/.test(t) ? { acao: 'buscar_conversas', busca: 'fone' }
       : /foto/.test(t) ? { acao: 'buscar_foto', busca: 'controle do ar-condicionado' }
