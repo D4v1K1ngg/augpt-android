@@ -661,9 +661,11 @@ class AuGPTNativo : Plugin() {
         falaId = id
         fala = escopo.launch {
             val v = voz ?: Supertonic(pastaVoz()).also { voz = it }
+            var track: android.media.AudioTrack? = null
             try {
                 v.carregar(threadsVoz())
-                val track = Supertonic.novoAudioTrack(v.taxaDeAmostragem)
+                if (!isActive) return@launch
+                track = Supertonic.novoAudioTrack(v.taxaDeAmostragem)
                 faixa = track
                 val taxa = v.taxaDeAmostragem.toDouble()
                 val pronto = ArrayList<FloatArray>()
@@ -671,12 +673,18 @@ class AuGPTNativo : Plugin() {
                 var tocando = false
                 var gerado = 0.0 // segundos de áudio gerados
                 var gasto = 0.0 // segundos gastos gerando
+                val t = track
                 val tocador = launch {
                     for (pcm in fila) {
-                        if (!tocando) { track.play(); tocando = true }
+                        // a faixa pode ter sido solta por um "parar" no meio: não toca (e não derruba o app)
+                        if (t.state != android.media.AudioTrack.STATE_INITIALIZED) break
+                        if (!tocando) {
+                            try { t.play() } catch (_: IllegalStateException) { break }
+                            tocando = true
+                        }
                         var feito = 0
                         while (feito < pcm.size && isActive) {
-                            val n = track.write(pcm, feito, pcm.size - feito, android.media.AudioTrack.WRITE_NON_BLOCKING)
+                            val n = try { t.write(pcm, feito, pcm.size - feito, android.media.AudioTrack.WRITE_NON_BLOCKING) } catch (_: Throwable) { -1 }
                             if (n < 0) break
                             feito += n
                             if (feito < pcm.size) kotlinx.coroutines.delay(15)
@@ -724,9 +732,10 @@ class AuGPTNativo : Plugin() {
             } catch (t: Throwable) {
                 notifyListeners("vozEstado", JSObject().put("id", id).put("estado", "erro").put("erro", t.message ?: t.toString()))
             } finally {
-                try { faixa?.stop() } catch (_: Throwable) {}
-                try { faixa?.release() } catch (_: Throwable) {}
-                faixa = null
+                // solta só a SUA faixa: a de uma fala nova (que já começou) não é mexida
+                try { track?.stop() } catch (_: Throwable) {}
+                try { track?.release() } catch (_: Throwable) {}
+                if (faixa === track) faixa = null
             }
         }
     }
@@ -760,7 +769,9 @@ class AuGPTNativo : Plugin() {
 
     /* ------------------------------ LiteRT-LM (Gemma 4) ------------------------------ */
 
-    private val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // erro não tratado numa tarefa de fundo vira um aviso no log, não derruba o app inteiro
+    private val semDerrubar = kotlinx.coroutines.CoroutineExceptionHandler { _, t -> android.util.Log.e("AuGPT", "erro numa tarefa de fundo", t) }
+    private val escopo = CoroutineScope(SupervisorJob() + Dispatchers.Default + semDerrubar)
     private var motor: Engine? = null
     private var chaveCarregada: String? = null
     private var backendAtual = ""
