@@ -1089,7 +1089,7 @@ async function enviar(texto) {
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
-      conversaId: atual.id,
+      conversaId: atual.id, voz: modoVoz.ativo,
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); pipo.etapa(n); },
       pensamento: (t) => {
@@ -1105,6 +1105,7 @@ async function enviar(texto) {
       },
       texto: (t) => {
         parcial = t;
+        if (modoVoz.ativo) modoVoz.fala?.alimentar(t); // fala enquanto escreve
         if (!quadro) quadro = requestAnimationFrame(() => { quadro = 0; caixa.innerHTML = md(parcial); rolar(); });
       },
     });
@@ -1323,6 +1324,84 @@ async function ditarComGemma({ autoParar = false, noModoVoz = false } = {}) {
 
 /* ------------------------------ modo conversa por voz ------------------------------ */
 
+/**
+ * Fala em fluxo: recebe o texto conforme o modelo escreve e vai falando frase por frase, sem esperar o fim.
+ * aoComecar: chamado quando a 1ª frase começa.
+ */
+function criarFalaContinua(aoComecar) {
+  let ultimo = '';
+  let cortado = 0; // até onde já foi para a fila
+  const fila = [];
+  let tocando = false;
+  let cancelado = false;
+  let comecou = false;
+  let fimTocar = null;
+  const tocar = async () => {
+    if (tocando) return;
+    tocando = true;
+    while (fila.length && !cancelado) {
+      const frase = fila.shift();
+      if (!comecou) { comecou = true; aoComecar?.(); }
+      await falar(frase, { velocidade: cfg.velocidadeVoz }).catch(() => {});
+    }
+    tocando = false;
+    fimTocar?.();
+  };
+  // fim de frase: ".", "!", "?", "…" seguidos de espaço (não "1." de lista nem "R$ 2.500")
+  const FIM = /[.!?…](?=["”)]?\s+["“(]?[A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9])|\n\s*\n/g;
+  return {
+    get comecou() { return comecou; },
+    alimentar(t) {
+      if (cancelado) return;
+      ultimo = t;
+      FIM.lastIndex = cortado;
+      let fim = -1;
+      let m;
+      while ((m = FIM.exec(t))) fim = m.index + m[0].length;
+      // a 1ª frase sai assim que fica pronta; as outras em blocos de pelo menos ~80 letras (menos pausas)
+      if (fim > cortado && (fim - cortado >= (comecou || fila.length ? 80 : 12))) {
+        fila.push(t.slice(cortado, fim));
+        cortado = fim;
+        tocar();
+      }
+    },
+    async terminar(final) {
+      if (cancelado) return;
+      // o texto final pode vir arrumado (sem preâmbulo, com links): se mudou o começo, fala só o que falta do último fluxo
+      const base = ultimo && final.startsWith(ultimo.slice(0, Math.min(cortado, 40))) ? final : ultimo || final;
+      const resto = (ultimo ? (cortado ? base.slice(cortado) : base) : final).trim();
+      if (resto) fila.push(resto);
+      tocar();
+      if (tocando || fila.length) await new Promise((ok) => { fimTocar = ok; });
+    },
+    cancelar() { cancelado = true; fila.length = 0; fimTocar?.(); },
+  };
+}
+
+/** Sons curtos do modo voz (sem precisar olhar a tela): ouvindo = sobe, pensando = um toque suave. */
+let audioCtx = null;
+function som(tipo) {
+  if (cfg.sonsVoz === false) return;
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const notas = { ouvindo: [660, 880], pensando: [523], erro: [440, 330] }[tipo] || [];
+    let t = audioCtx.currentTime + 0.01;
+    for (const f of notas) {
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.12, t + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.13);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(t);
+      o.stop(t + 0.14);
+      t += 0.09;
+    }
+  } catch { /* sem áudio */ }
+}
+
 const ORDINAIS = ['primeiro', 'segundo', 'terceiro', 'quarto', 'quinto', 'sexto'];
 /** "sim" / "nao" / índice da opção, a partir do que foi falado; null se não deu para entender. */
 function entenderResposta(fala, opcoes) {
@@ -1357,6 +1436,8 @@ const modoVoz = {
   },
   fechar() {
     this.ativo = false;
+    this.fala?.cancelar();
+    this.pararVigia();
     this.pararEscuta?.();
     $('vozAcao').hidden = true;
     $('modoVoz').hidden = true;
@@ -1401,6 +1482,32 @@ const modoVoz = {
         aoErro: () => acabar(''),
       }).catch(() => acabar(''));
     });
+  },
+  /**
+   * Interromper falando: enquanto o AuGPT fala, o microfone (com cancelamento de eco) fica atento.
+   * Se a pessoa começar a falar por cima, ele cala e volta a ouvir.
+   */
+  vigiarInterrupcao() {
+    if (this.vigiando || cfg.interromperFalando === false || !motor.nativo) return;
+    this.vigiando = true;
+    Nativo.vadIniciar({ sensibilidade: cfg.sensibilidadeInterromper || 'media' })
+      .then(() => Nativo.addListener('vadFala', async () => {
+        if (!this.vigiando) return;
+        this.interrompido = true;
+        this.pararVigia();
+        this.fala?.cancelar();
+        await calar();
+        if (estado.gerando) motor.parar();
+      }))
+      .then((h) => { if (this.vigiando) this.ouvinteVad = h; else h?.remove?.(); })
+      .catch(() => { this.vigiando = false; });
+  },
+  pararVigia() {
+    if (!this.vigiando) return;
+    this.vigiando = false;
+    this.ouvinteVad?.remove?.();
+    this.ouvinteVad = null;
+    Nativo.vadParar().catch(() => {});
   },
   /** Ações que pedem confirmação: mostra o cartão no próprio modo voz e aceita "sim"/"não" falado ou o toque. */
   async confirmarPorVoz(m) {
@@ -1463,6 +1570,7 @@ const modoVoz = {
     while (this.ativo) {
       if (this.pausado) { await new Promise((r) => setTimeout(r, 300)); continue; }
       this.estado('Ouvindo…');
+      if (!this.interrompido) som('ouvindo');
       const fala = (await this.ouvirUma()).trim();
       if (!this.ativo) break;
       if (!fala) {
@@ -1472,15 +1580,22 @@ const modoVoz = {
       vazios = 0;
       if (/^(sair|tchau|encerrar|parar|desligar)( do modo voz)?\.?$/i.test(fala)) { this.fechar(); break; }
       this.estado('Pensando…', fala);
+      som('pensando');
       estado.perguntouFalando = true;
+      // começa a falar a 1ª frase enquanto o resto ainda está sendo escrito
+      this.fala = criarFalaContinua(() => { if (this.ativo) this.estado('Falando…', ''); this.vigiarInterrupcao(); });
       const resposta = await enviar(fala);
-      if (!this.ativo) break;
+      const corrente = this.fala;
+      if (!this.ativo) { corrente?.cancelar(); break; }
       const ultima = atual.mensagens.at(-1);
-      if (resposta && ultima?.acao?.nativo && !ultima.acao.estado) await this.confirmarPorVoz(ultima);
+      if (resposta && ultima?.acao?.nativo && !ultima.acao.estado) { corrente.cancelar(); await this.confirmarPorVoz(ultima); }
       else if (resposta) {
-        this.estado('Falando…', '');
-        await falar(resposta, { velocidade: cfg.velocidadeVoz }).catch(() => {});
-      }
+        if (!corrente.comecou) { this.estado('Falando…', ''); this.vigiarInterrupcao(); }
+        await corrente.terminar(resposta);
+      } else corrente.cancelar();
+      this.fala = null;
+      this.pararVigia();
+      if (this.interrompido) { this.interrompido = false; som('ouvindo'); }
     }
   },
 };
@@ -1491,6 +1606,8 @@ $('entrada').addEventListener('input', () => motor.aquecer?.(), { passive: true 
 $('fecharVoz').onclick = () => modoVoz.fechar();
 $('vozInterromper').onclick = async () => {
   // corta a fala ou a resposta e volta a ouvir
+  modoVoz.fala?.cancelar();
+  modoVoz.pararVigia();
   await calar();
   if (estado.gerando) motor.parar();
 };

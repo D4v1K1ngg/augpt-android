@@ -247,6 +247,77 @@ class AuGPTNativo : Plugin() {
         call.resolve()
     }
 
+    /* ------------------------------ interromper falando (detector de voz com cancelamento de eco) ------------------------------ */
+
+    @Volatile private var vadRodando = false
+    private var vadLinha: Thread? = null
+
+    /**
+     * Enquanto o AuGPT fala, escuta o microfone (fonte de chamada: com cancelamento de eco e redução de ruído).
+     * Aprende o nível de fundo nos primeiros ~0,6 s (inclui o eco que sobrou da própria voz) e avisa
+     * "vadFala" quando alguém fala claramente acima disso por ~0,3 s.
+     */
+    @PluginMethod
+    fun vadIniciar(call: PluginCall) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return call.reject("sem permissão do microfone")
+        vadPararInterno()
+        val margem = when (call.getString("sensibilidade") ?: "media") { "alta" -> 7.0; "baixa" -> 16.0; else -> 11.0 }
+        vadRodando = true
+        val linha = Thread {
+            val taxa = 16000
+            val min = android.media.AudioRecord.getMinBufferSize(taxa, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            @Suppress("MissingPermission")
+            val rec = try {
+                android.media.AudioRecord(android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION, taxa, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 3200))
+            } catch (_: Throwable) { null }
+            if (rec == null || rec.state != android.media.AudioRecord.STATE_INITIALIZED) { rec?.release(); vadRodando = false; return@Thread }
+            val eco = if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) android.media.audiofx.AcousticEchoCanceler.create(rec.audioSessionId)?.apply { enabled = true } else null
+            val ruido = if (android.media.audiofx.NoiseSuppressor.isAvailable()) android.media.audiofx.NoiseSuppressor.create(rec.audioSessionId)?.apply { enabled = true } else null
+            val quadro = ShortArray(320) // 20 ms
+            var fundo = -60.0
+            var aprendidos = 0
+            var acima = 0
+            var falhas = 0
+            try {
+                rec.startRecording()
+                while (vadRodando) {
+                    val n = rec.read(quadro, 0, quadro.size)
+                    if (n <= 0) continue
+                    var soma = 0.0
+                    for (i in 0 until n) soma += quadro[i].toDouble() * quadro[i]
+                    val db = 10 * kotlin.math.log10(soma / n / (32768.0 * 32768.0) + 1e-10)
+                    if (aprendidos < 30) { fundo = if (aprendidos == 0) db else fundo * 0.85 + db * 0.15; aprendidos++; continue }
+                    val limiar = maxOf(fundo + margem, -42.0)
+                    if (db > limiar) { acima++; falhas = 0 } else {
+                        if (acima > 0 && ++falhas > 3) { acima = 0; falhas = 0 }
+                        fundo = fundo * 0.97 + db * 0.03 // o fundo acompanha devagar (fala do AuGPT varia)
+                    }
+                    if (acima >= 15) { // ~0,3 s de fala
+                        notifyListeners("vadFala", JSObject().put("db", db).put("fundo", fundo))
+                        acima = 0
+                        vadRodando = false
+                    }
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { rec.stop() } catch (_: Throwable) {}
+                eco?.release(); ruido?.release(); rec.release()
+            }
+        }
+        vadLinha = linha
+        linha.start()
+        call.resolve()
+    }
+
+    private fun vadPararInterno() {
+        vadRodando = false
+        vadLinha?.join(300)
+        vadLinha = null
+    }
+
+    @PluginMethod
+    fun vadParar(call: PluginCall) { vadPararInterno(); call.resolve() }
+
     /* ------------------------------ downloads próprios (velocidade, pausar, continuar) ------------------------------ */
 
     @PluginMethod

@@ -362,7 +362,14 @@ function nomeDoLink(url) {
   } catch { return ''; }
 }
 
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '' } = {}, ui) {
+/** Conversa por voz: a resposta vai ser OUVIDA, não lida. */
+const FALADA = `A pessoa está conversando por VOZ: a sua resposta vai ser lida em voz alta, não vista.
+- Responda como numa conversa falada: de 1 a 3 frases curtas e diretas, a resposta logo na primeira frase.
+- Nada de listas, tópicos, títulos, tabelas, negrito, emojis, links ou "[1]". Se precisar enumerar, fale corrido ("primeiro…, depois…").
+- Números, horários e valores como se fala ("três e meia da tarde", "cerca de duzentos reais"). Sem siglas difíceis de pronunciar.
+- Se o assunto pede mais detalhe, dê o essencial e termine com uma pergunta curta, por exemplo "Quer que eu detalhe?".`;
+
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false } = {}, ui) {
   const prof = { ...(PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal) };
   // contexto pequeno (modelos leves, 4096): trechos menores para caber pedido + fontes + resposta
   if (contexto <= 4096) { prof.porPagina = Math.min(prof.porPagina, 1000); prof.paginas = Math.min(prof.paginas, 3); }
@@ -373,6 +380,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     if (geracao.sistema?.trim()) t += `\n\nInstruções do usuário (siga sempre):\n${geracao.sistema.trim()}`;
     if (memo) t += `\n\nO que você sabe sobre o usuário (ele pediu para lembrar; use quando ajudar a responder, sem dizer que veio da memória):\n${memo}`;
     if (resumo) t += `\n\nResumo da conversa até aqui (o usuário pode se referir a isso):\n${resumo}`;
+    if (voz) t += `\n\n${FALADA}`;
     return t;
   };
   // ajustes do usuário (Ajustes → Geração) valem para a resposta final; o planejador e a conferência ficam como estão
@@ -380,7 +388,8 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
     ...base,
     dicaPensar: pensar ? 'Ao raciocinar, pense em português e seja breve: no máximo 10 linhas curtas, só o essencial.' : '',
     temperatura: geracao.temperatura ?? base.temperatura,
-    maxTokens: geracao.maxTokens || base.maxTokens,
+    // falando: resposta curta (o texto completo de detalhe fica para quando a pessoa pedir)
+    maxTokens: voz ? Math.min(geracao.maxTokens || base.maxTokens || 400, 420) : geracao.maxTokens || base.maxTokens,
     pensar,
     amostra: geracao,
     aoPensamento: ui.pensamento,

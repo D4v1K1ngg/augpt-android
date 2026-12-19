@@ -362,6 +362,10 @@ const paginaVoz = {
       ${campo('Velocidade', `<span id="velTxt">${cfg.velocidadeVoz.toFixed(2)}×</span> sobre a velocidade aprovada de cada voz`, `<input id="vel" type="range" min="0.8" max="1.3" step="0.05" value="${cfg.velocidadeVoz}">`)}
       <button class="botao pequeno secundario" id="testarVoz" type="button">${ICONES.falar} Ouvir um teste</button>
       <p class="sx-nota" id="vozMedida"></p>
+      <h3>Conversa por voz</h3>
+      ${campo('Interromper falando', 'Fale por cima e o AuGPT para e escuta. Se ele se interromper sozinho, baixe a sensibilidade', chave('chInterromper', cfg.interromperFalando !== false))}
+      ${cfg.interromperFalando !== false ? campo('Sensibilidade', 'Alta pega voz baixa; Baixa evita alarmes falsos com o alto-falante alto', segmentado('sensibilidadeInterromper', [['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta']], cfg.sensibilidadeInterromper || 'media')) : ''}
+      ${campo('Sons de aviso', 'Um toque curto quando começa a ouvir e quando vai pensar', chave('chSons', cfg.sonsVoz !== false))}
       <h3>Leitura e ditado</h3>
       ${campo('Ler respostas em voz alta', '"Quando falo" = só se a pergunta foi por voz', segmentado('lerRespostas', [['nunca', 'Nunca'], ['voz', 'Quando falo'], ['sempre', 'Sempre']], cfg.lerRespostas))}
       ${campo('Enviar ao terminar de falar', 'Desligado: o texto ditado fica na caixa para você revisar', chave('chEnviar', cfg.enviarAoFalar))}
@@ -371,6 +375,8 @@ const paginaVoz = {
       <p class="sx-nota">Modo conversa por voz: toque no ícone de ondas no topo do chat. Você fala, o AuGPT responde falando e volta a ouvir. Diga “sair” para encerrar.</p>`;
     ligarSegmentados(el, (c) => { if (c === 'motorVoz') redesenharFolha(); });
     $('chEnviar').onchange = (e) => { cfg.enviarAoFalar = e.target.checked; salvarCfg(); };
+    $('chInterromper').onchange = (e) => { cfg.interromperFalando = e.target.checked; salvarCfg(); redesenharFolha(); };
+    $('chSons').onchange = (e) => { cfg.sonsVoz = e.target.checked; salvarCfg(); };
     $('chOuvirAudio').onchange = (e) => { cfg.ouvirAudio = e.target.checked; salvarCfg(); motor.descarregar().then(() => avisar('modelo')); };
     $('vel').oninput = (e) => { cfg.velocidadeVoz = Number(e.target.value); $('velTxt').textContent = `${cfg.velocidadeVoz.toFixed(2)}×`; salvarCfg(); };
     $('testarVoz').onclick = async (e) => {
