@@ -867,6 +867,8 @@ class AuGPTNativo : Plugin() {
             for (b in if (querGpu) listOf("gpu", "cpu") else listOf("cpu")) {
                 tentativas.add(Tentativa(b, mtp, querVisao, detalhe, querAudio))
                 if (mtp != "desligado") tentativas.add(Tentativa(b, "desligado", querVisao, detalhe, querAudio))
+                // o detalhe das imagens pode passar do que o modelo aceita (ex.: 1120 > 280 no E2B): tenta sem ele antes de largar o áudio
+                if (querAudio && querVisao && detalhe != null) tentativas.add(Tentativa(b, "desligado", true, null, true))
                 if (querAudio) tentativas.add(Tentativa(b, "desligado", querVisao, detalhe, false))
                 if (querVisao && detalhe != null) tentativas.add(Tentativa(b, "desligado", true, null, false))
                 if (querVisao) tentativas.add(Tentativa(b, "desligado", false, null, false))

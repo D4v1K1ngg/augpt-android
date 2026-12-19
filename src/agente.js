@@ -338,6 +338,15 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.etapa(nome, dados) — 'entender' | 'buscar' | 'ler' | 'pagina' | 'trechos' | 'conferir' | 'escrever'
  *   ui.texto(parcial)     — resposta sendo escrita
  */
+/** "…/BenQ-Shielding-Tecnologia-Vibrance-eQualizer/dp/B0D5…" → "BenQ Shielding Tecnologia Vibrance eQualizer". */
+function nomeDoLink(url) {
+  try {
+    const partes = new URL(url).pathname.split('/').map(decodeURIComponent).filter((p) => /[a-z].*-.*[a-z]/i.test(p) && p.length > 8 && !/^ref=|^dp$/i.test(p));
+    const melhor = partes.sort((a, b) => b.split('-').length - a.split('-').length)[0];
+    return melhor ? melhor.replace(/\.(html?|php)$/i, '').replace(/[-_]+/g, ' ').trim() : '';
+  } catch { return ''; }
+}
+
 export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '' } = {}, ui) {
   const prof = { ...(PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal) };
   // contexto pequeno (modelos leves, 4096): trechos menores para caber pedido + fontes + resposta
@@ -427,8 +436,8 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   const links = [...new Set((String(pergunta).match(/https?:\/\/[^\s<>"')\]]+/g) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))].slice(0, 2);
   if (links.length && !documentos.length) {
     const lidos = [];
+    ui.etapa('ler', { paginas: links.map((url) => ({ url, site: dominio(url) })) });
     for (const url of links) {
-      ui.etapa('ler', { url });
       try {
         const p = await ler({ url, site: dominio(url), titulo: url });
         lidos.push({ nome: p.titulo || dominio(url), texto: `${url}\n${p.data ? `Publicado em ${p.data}\n` : ''}\n${p.trechos.join('\n\n')}`, url });
@@ -446,6 +455,13 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
         final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
       );
       return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, uso, tipo: 'link' };
+    }
+    // o site bloqueou a leitura (Amazon e outras lojas bloqueiam robôs): pesquisa pelo nome que está no link
+    const nomes = links.map(nomeDoLink).filter(Boolean);
+    if (nomes.length) {
+      let resto = String(pergunta);
+      for (const u of links) resto = resto.replace(u, '').trim();
+      pergunta = `${resto || 'O que é este produto, principais características e preço'}: ${nomes.join('; ')}`;
     }
   }
 
