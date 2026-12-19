@@ -602,6 +602,51 @@ class AuGPTFerramentas : Plugin() {
         }
     }
 
+    /* ------------------------------ YouTube (NewPipe Extractor) ------------------------------ */
+
+    /** { url, comentarios } → dados do vídeo, legenda com horários e comentários mais curtidos. */
+    @PluginMethod
+    fun ytVideo(call: PluginCall) {
+        val url = call.getString("url") ?: return call.reject("sem url")
+        val n = call.getInt("comentarios", 15) ?: 15
+        escopo.launch {
+            try { call.resolve(YouTube.video(url, n)) } catch (t: Throwable) { call.reject(mensagemYt(t)) }
+        }
+    }
+
+    @PluginMethod
+    fun ytBuscar(call: PluginCall) {
+        val q = call.getString("consulta") ?: return call.reject("sem consulta")
+        val k = call.getInt("k", 5) ?: 5
+        escopo.launch {
+            try { call.resolve(JSObject().put("videos", YouTube.buscar(q, k))) } catch (t: Throwable) { call.reject(mensagemYt(t)) }
+        }
+    }
+
+    /** Baixa só o áudio de um vídeo (para o Gemma ouvir quando não há legenda). Eventos "ytAudioProgresso". */
+    @PluginMethod
+    fun ytAudio(call: PluginCall) {
+        val url = call.getString("audioUrl") ?: return call.reject("sem áudio")
+        val ext = call.getString("ext") ?: "m4a"
+        escopo.launch {
+            try {
+                val c = YouTube.baixarAudio(context, url, ext) { f, t -> notifyListeners("ytAudioProgresso", JSObject().put("bytes", f).put("total", t)) }
+                call.resolve(JSObject().put("caminho", c))
+            } catch (t: Throwable) { call.reject(mensagemYt(t)) }
+        }
+    }
+
+    private fun mensagemYt(t: Throwable): String {
+        val m = t.message ?: t.toString()
+        return when {
+            t is org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException -> "Vídeo com restrição de idade: o YouTube exige login."
+            t is org.schabi.newpipe.extractor.exceptions.PrivateContentException -> "Esse vídeo é privado."
+            t is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException -> "O vídeo não está disponível ($m)."
+            t is org.schabi.newpipe.extractor.exceptions.ReCaptchaException -> "O YouTube pediu verificação de robô. Tente daqui a pouco."
+            else -> "Não consegui abrir no YouTube: $m"
+        }
+    }
+
     /* ------------------------------ momentos nos vídeos ------------------------------ */
 
     @PluginMethod

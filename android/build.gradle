@@ -23,6 +23,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // NewPipe Extractor (YouTube)
+        maven { url 'https://jitpack.io' }
     }
 }
 
