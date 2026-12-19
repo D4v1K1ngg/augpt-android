@@ -11,6 +11,8 @@
  */
 import { cfg, acharModelo } from './estado.js';
 import * as ajuda from './ajuda.js';
+import * as youtube from './youtube.js';
+import { nativo as ehNativo } from './ferramentas.js';
 import { conversar } from './motor.js';
 import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
 import * as visao from './visao.js';
@@ -154,6 +156,19 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
 }
 
 /* ------------------------------ 2. buscar e ler ------------------------------ */
+
+/** Os 2 melhores vídeos (com fala) viram fontes como as páginas: título, canal e o que é dito, com horários. */
+async function videosDaPesquisa(consulta, ui) {
+  const achados = (await youtube.buscar(consulta, 6)).filter((v) => v.duracao >= 45 && v.duracao <= 40 * 60).slice(0, 3);
+  if (!achados.length) return [];
+  ui.etapa('youtube', { texto: 'Assistindo vídeos do YouTube', videos: achados.map((v) => v.titulo) });
+  const lidos = await Promise.all(achados.map((v) => youtube.assistir(v.url, { ouvir: false, comentarios: 8 }).catch(() => null)));
+  return lidos.filter((v) => v && !v.semFala).slice(0, 2).map((v) => {
+    const trechos = [];
+    for (let i = 0; i < v.texto.length; i += 1100) trechos.push(v.texto.slice(i, i + 1200));
+    return { url: v.url, site: v.fonte.site, titulo: v.nome, trechos, video: true };
+  });
+}
 
 async function coletar(consultas, quantas, { tipo, excluir, ui, minimo, pergunta }) {
   ui.etapa('buscar', { consultas });
@@ -437,27 +452,46 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   if (links.length && !documentos.length) {
     const lidos = [];
     ui.etapa('ler', { paginas: links.map((url) => ({ url, site: dominio(url) })) });
+    const videos = [];
     for (const url of links) {
       try {
+        if (youtube.ehYoutube(url)) {
+          // YouTube: legenda com horários, descrição e comentários (sem legenda, o Gemma ouve o áudio)
+          const v = await youtube.assistir(url, { transcrever, ui });
+          lidos.push({ nome: v.nome, texto: v.texto, url: v.url });
+          videos.push(v);
+          ui.etapa('pagina', { url, ok: true });
+          continue;
+        }
         const p = await ler({ url, site: dominio(url), titulo: url });
         lidos.push({ nome: p.titulo || dominio(url), texto: `${url}\n${p.data ? `Publicado em ${p.data}\n` : ''}\n${p.trechos.join('\n\n')}`, url });
+        ui.etapa('pagina', { url, ok: true });
       } catch (e) {
         console.warn('[agente] não abriu o link', url, e);
+        ui.etapa('pagina', { url, ok: false });
+        if (youtube.ehYoutube(url)) {
+          return { texto: `Não consegui abrir esse vídeo: ${e.message || e}`, fontes: [], uso };
+        }
       }
     }
     if (lidos.length) {
       const doc = await fontesDosDocumentos(lidos, pergunta, contexto, imagens.length, ui);
-      doc.fontes = doc.fontes.map((f, i) => ({ ...f, url: lidos[i]?.url || f.url, site: dominio(lidos[i]?.url || '') || f.site }));
+      doc.fontes = doc.fontes.map((f, i) => {
+        const v = videos.find((x) => x.url === lidos[i]?.url);
+        return v ? { ...f, ...v.fonte } : { ...f, url: lidos[i]?.url || f.url, site: dominio(lidos[i]?.url || '') || f.site };
+      });
       ui.etapa('escrever', { documentos: lidos.length });
       const sis = comResumo(DOCUMENTOS(doc.bloco, imagens.length, doc.geral, doc.notas));
       const r = await conversar(
         [{ role: 'system', content: sis }, ...hist(sis, doc.geral ? 2600 : 1500, 4, 900), { role: 'user', content: pergunta }],
         final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
       );
-      return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, uso, tipo: 'link' };
+      // um vídeo só: "[4:32]" na resposta abre o vídeo naquele ponto
+      const texto = videos.length === 1 && lidos.length === 1 ? youtube.linkarHorarios(semPreambulo(r.texto), videos[0].url) : semPreambulo(r.texto);
+      return { ...r, texto, fontes: doc.fontes, uso, tipo: 'link' };
     }
     // o site bloqueou a leitura (Amazon e outras lojas bloqueiam robôs): pesquisa pelo nome que está no link
-    const nomes = links.map(nomeDoLink).filter(Boolean);
+    const nomes = links.filter((u) => !youtube.ehYoutube(u)).map(nomeDoLink).filter(Boolean);
     if (nomes.length) {
       let resto = String(pergunta);
       for (const u of links) resto = resto.replace(u, '').trim();
@@ -502,7 +536,11 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   const excluir = new Set();
   const consultasFeitas = [...plano.consultas];
   const minimo = Math.min(3, prof.paginas);
+  // review, tutorial, "como fazer", produto: também assiste aos melhores vídeos do YouTube (em paralelo)
+  const videosP = youtube.valeVideo(pergunta, tipo) && ehNativo ? videosDaPesquisa(plano.consultas[0] || pergunta, ui).catch(() => []) : Promise.resolve([]);
   let { lidas, candidatos } = await coletar(plano.consultas, prof.paginas, { tipo, excluir, ui, minimo, pergunta });
+  const videosLidos = await videosP;
+  if (videosLidos.length) lidas = [...lidas, ...videosLidos];
 
   if (!lidas.length && !candidatos.length) {
     ui.etapa('escrever', { semResultados: true });

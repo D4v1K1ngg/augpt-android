@@ -57,6 +57,8 @@ const SECOES = [
     texto: `Explorar (barra de baixo): Mangá, Fotos, Momentos, Tradutor, Rotinas, Memória, Conversas, Digitalizar (scanner com OCR e PDF), Gravar reunião (até 90 min, extrai tarefas para as Notas), Execuções e Widget e atalhos.` },
   { tela: 'gaveta', rotulo: 'Conversas', chaves: 'conversa conversas historico apagar conversa buscar conversa nova conversa',
     texto: `Conversas: menu ☰ no topo (ou Explorar → Conversas), com busca. "+" no topo começa uma conversa nova. O app sempre abre na tela inicial.` },
+  { tela: 'chat', rotulo: 'Chat', chaves: 'youtube video link assistir legenda comentarios',
+    texto: `YouTube: cole o link de um vídeo (ou Shorts) no chat e peça o que quiser ("resume", "o que ele fala da bateria?"). O AuGPT lê a legenda com os horários, a descrição e os comentários; sem legenda, baixa só o áudio e o Gemma 4 ouve (vídeos até 20 min). Em review, tutorial e "como fazer", a pesquisa também assiste aos melhores vídeos. Os horários na resposta abrem o vídeo naquele ponto.` },
   { tela: 'chat', rotulo: 'Chat', chaves: 'anexar anexo arquivo camera colar think pensar automatico chat enviar compartilhar',
     texto: `Chat: o clipe abre a grade de anexos (Câmera, Galeria, Arquivo, Digitalizar, Gravar, Reunião, Vídeo, Áudio, Colar). "Think" faz o modelo raciocinar antes; "Automático" escolhe quando pesquisar. Compartilhar algo de outro app com o AuGPT abre opções prontas (resumir, traduzir, criar lembrete…).` },
 ];

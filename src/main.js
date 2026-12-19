@@ -962,6 +962,10 @@ function criarCockpit(el) {
         const e = passo('ouvir', 'Ouvindo o áudio');
         dados.nomes.forEach((n) => etiqueta(e, n, 'ok'));
       }
+      if (nome === 'youtube') {
+        const e = passo(`youtube${dados.videos ? 'b' : ''}`, dados.texto);
+        (dados.videos || []).forEach((t) => etiqueta(e, t.length > 34 ? `${t.slice(0, 34)}…` : t, 'ok'));
+      }
       if (nome === 'transcrever') passo('transcrever', `Transcrevendo: parte ${dados.i} de ${dados.n}`);
       if (nome === 'ocr') passo('ocr', `Texto na foto: “${dados.texto.slice(0, 60)}${dados.texto.length > 60 ? '…' : ''}”`);
       if (nome === 'agenda') passo('agenda', 'Lendo a sua agenda');
