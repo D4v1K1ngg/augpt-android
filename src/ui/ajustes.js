@@ -118,7 +118,7 @@ export const paginaModelos = {
         botoes = `<button class="botao pequeno ${bloqueado ? 'secundario' : ''}" data-baixar="${m.id}" type="button">Baixar${m.gb ? ` · ${m.gb} GB` : ''}</button>`;
       }
       return `<div class="cartao-modelo ${emUso ? 'em-uso' : ''}" data-id="${m.id}">
-        <div class="cab"><strong>${esc(m.nome)}</strong>${m.motor === 'litert' ? '<span class="selo">GPU</span>' : '<span class="selo cpu">CPU</span>'}${m.visao ? '<span class="selo visao">vê imagens</span>' : ''}${rec?.id === m.id ? '<span class="selo rec">Recomendado</span>' : ''}<span class="tam">${m.gb ? `${m.gb} GB` : tem ? gb(tamanhos[i]) : ''}</span></div>
+        <div class="cab"><strong>${esc(m.nome)}</strong>${m.motor === 'litert' ? '<span class="selo">GPU</span>' : '<span class="selo cpu">CPU</span>'}${m.leve ? '<span class="selo leve">Leve · assistente</span>' : ''}${m.visao ? '<span class="selo visao">vê imagens</span>' : ''}${rec?.id === m.id ? '<span class="selo rec">Recomendado</span>' : ''}<span class="tam">${m.gb ? `${m.gb} GB` : tem ? gb(tamanhos[i]) : ''}</span></div>
         <p>${esc(m.desc)}</p>
         <p class="compat">${selo(av.nivel)} ${esc(av.texto)}${velocidade(m.id) ? ` · ${velocidade(m.id)}` : ''}</p>
         <div class="botoes">${botoes}</div>

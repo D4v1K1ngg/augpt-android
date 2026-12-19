@@ -796,3 +796,6 @@ body.digitando .nav-inferior { display: none; }
 .voz-escolhas { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
 .voz-escolhas .botao { text-align: left; justify-content: flex-start; }
 .modo-voz:has(.voz-acao:not([hidden])) .voz-orbe { transform: scale(.6); margin: -40px 0; }
+
+.selo.leve { background: rgba(110, 182, 255, .14); color: #8cc4ff; border-color: rgba(110, 182, 255, .3); }
+[data-tema="claro"] .selo.leve { color: #2a6cc0; }

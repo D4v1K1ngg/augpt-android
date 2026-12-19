@@ -1061,7 +1061,8 @@ async function enviar(texto) {
       ? `${texto || 'O que acontece neste vídeo?'}\n\n(Anexei o vídeo “${vid.video.nome}”${vid.video.duracao ? `, ${Math.round(vid.video.duracao)} s` : ''}: as imagens são quadros do vídeo em ordem, em grades 2x2 com o tempo no canto de cada quadro${audiosPend.some((a) => a.video) ? '; o áudio é a trilha do vídeo' : ''}.)`
       : texto;
     const r = await responder(perguntaModelo, atual.mensagens, {
-      modo: cfg.modo, profundidade: cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
+      // modelos leves leem pouco de cada vez: pesquisa curta (3 páginas, sem a 2ª rodada)
+      modo: cfg.modo, profundidade: modeloAtual()?.leve && cfg.profundidade !== 'rapida' ? 'rapida' : cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
