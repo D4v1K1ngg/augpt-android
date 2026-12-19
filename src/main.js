@@ -209,6 +209,30 @@ async function garantirModelo(outro = null) {
   }
 }
 
+/**
+ * Garante a parte de áudio do Gemma 4. Se ela não subiu (falta de memória, MTP junto…), libera os outros
+ * modelos do celular (embeddings, MobileCLIP, voz) e recarrega uma vez só com o áudio, sem MTP.
+ */
+async function garantirAudio(m) {
+  if (cfg.ouvirAudio === false) throw new Error('A parte de áudio está desligada em Ajustes → Voz e áudio.');
+  await garantirModelo(m);
+  if (motor.audioCarregado()) return;
+  aviso('Preparando a parte de áudio do Gemma 4…', 3000);
+  await Promise.allSettled([embeddings.liberar?.(), Nativo.clipLiberar?.(), Nativo.supertonicLiberar?.()]);
+  estado.carregando = true;
+  atualizarTopo();
+  try {
+    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: 'desligado', visao: cfg.visao !== false, detalheImagem: cfg.detalheImagem || 1120, audio: true, forcar: true });
+  } finally {
+    estado.carregando = false;
+    atualizarTopo();
+  }
+  if (!motor.audioCarregado()) {
+    const det = motor.erroAudio();
+    throw new Error(`A parte de áudio do Gemma 4 não iniciou${det ? ` (${det.slice(0, 160)})` : ''}.`);
+  }
+}
+
 /** Troca o modelo em uso (seletor do chat ou Ajustes → Modelos) e já carrega. */
 async function trocarModelo(id) {
   if (estado.gerando) return aviso('Espere a resposta terminar para trocar de modelo.');
@@ -1018,7 +1042,7 @@ async function enviar(texto) {
     if (!mFotos && mAudio && mAudio.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mAudio.nome, audio: true });
     await garantirModelo(mFotos || mAudio);
     if (registro.emAndamento()) registro.emAndamento().modelo = `${acharModelo(cfg.modelo)?.nome || cfg.modelo} · ${motor.backendCarregado?.() || ''}`;
-    if (audiosPend.length && motor.nativo && !motor.audioCarregado()) throw new Error('A parte de áudio do Gemma 4 não iniciou neste celular (ou está desligada em Ajustes → Voz e áudio).');
+    if (audiosPend.length && motor.nativo && !motor.audioCarregado()) await garantirAudio(modeloAtual());
     atual.modelo = cfg.modelo;
     const imagens = [];
     for (const a of imagensPend) imagens.push(motor.nativo ? await anexos.caminhoAbsoluto(a.caminho) : a.caminho);
@@ -1250,7 +1274,7 @@ async function anexarVideo() {
 }
 
 /** Ditado offline: grava, o Gemma 4 transcreve. */
-async function ditarComGemma({ autoParar = false } = {}) {
+async function ditarComGemma({ autoParar = false, noModoVoz = false } = {}) {
   const r = await gravacao.comecar({ modo: autoParar ? 'conversa' : 'ditado', autoParar });
   if (!r || r.duracao < 0.4) return '';
   const m = await modeloParaAudio();
@@ -1258,14 +1282,14 @@ async function ditarComGemma({ autoParar = false } = {}) {
   const antes = $('entrada').placeholder;
   $('entrada').placeholder = 'Transcrevendo…';
   try {
-    await garantirModelo(m);
-    if (!motor.audioCarregado()) throw new Error('A parte de áudio do Gemma 4 não iniciou.');
+    await garantirAudio(m);
     const tmp = await anexos.deGravacao(r.caminho, r.duracao);
     const t = await transcrever(tmp.pedacos);
     anexos.apagar(tmp);
     return t.replace(/^\[[^\]]*\]\s*/, '');
   } catch (e) {
-    aviso(e.message, 4000);
+    if (noModoVoz && /áudio do Gemma|parte de áudio|sem a parte de áudio/i.test(e.message || '')) return null;
+    aviso(e.message, 6000);
     return '';
   } finally {
     $('entrada').placeholder = antes;
@@ -1301,6 +1325,7 @@ const modoVoz = {
     if (estado.gerando) return aviso('Espere a resposta terminar.');
     this.ativo = true;
     this.pausado = false;
+    this.semGemma = false;
     $('modoVoz').hidden = false;
     $('vozPausar').textContent = 'Pausar';
     this.ciclo();
@@ -1316,7 +1341,13 @@ const modoVoz = {
   },
   /** Ouve uma fala: ditado do Android (ao vivo) ou gravação + Gemma (offline), conforme o ajuste. */
   async ouvirUma() {
-    if (cfg.ditado === 'gemma') return ditarComGemma({ autoParar: true });
+    if (cfg.ditado === 'gemma' && !this.semGemma) {
+      const t = await ditarComGemma({ autoParar: true, noModoVoz: true });
+      if (t !== null) return t;
+      // o áudio do Gemma não subiu: segue a conversa com o ditado do Android
+      this.semGemma = true;
+      aviso('Áudio do Gemma indisponível agora: usando o ditado do Android no modo voz.', 5000);
+    }
     // o reconhecedor do Android às vezes fica "preso" logo depois da fala do AuGPT:
     // solta o anterior, espera o áudio liberar e usa um vigia que reinicia se nada chegar
     if (estaOuvindo()) await pararDeOuvir();

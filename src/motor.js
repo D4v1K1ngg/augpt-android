@@ -52,6 +52,8 @@ export const backendCarregado = () => carregado?.backend || null;
 export const visaoCarregada = () => !!carregado?.visao;
 /** O modelo carregado entende áudio agora? */
 export const audioCarregado = () => !!carregado?.audio;
+/** Por que a parte de áudio não subiu na última carga ('' se subiu ou não foi pedida). */
+export const erroAudio = () => carregado?.erroAudio || '';
 export const mtpCarregado = () => !!carregado?.mtp && carregado.mtp !== 'desligado';
 
 export async function descarregar() {
@@ -62,8 +64,9 @@ export async function descarregar() {
 }
 
 /** Carrega o modelo (ou reaproveita se já estiver com as mesmas opções). */
-export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true, detalheImagem = 1120, audio = true } = {}, aoProgresso) {
+export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true, detalheImagem = 1120, audio = true, forcar = false } = {}, aoProgresso) {
   const litert = m.motor === 'litert';
+  if (forcar) carregado = carregado ? { ...carregado, chave: '' } : null;
   const comVisao = litert && !!m.visao && visao;
   const comAudio = litert && !!m.audio && audio;
   if (m.mtp === false) mtp = 'desligado'; // modelo sem drafter: não tenta (evita uma carga que falha)
@@ -78,7 +81,7 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mt
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
     const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao, detalheImagem, audio: comAudio });
-    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, audio: !!r.audio, pensar: 'nativo', sempre: m.pensa === 'sempre' };
+    carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, audio: !!r.audio, erroAudio: comAudio && !r.audio ? (r.erroAudio || 'sem detalhe') : '', pensar: 'nativo', sempre: m.pensa === 'sempre' };
     if (comAudio && !r.audio) console.warn('[motor] a parte de áudio não iniciou:', r.erroAudio);
     if (comVisao && !r.visao) console.warn('[motor] a parte de visão não iniciou:', r.erroVisao);
     if (r.erroMtp) console.warn('[motor] MTP não iniciou, seguindo sem ele:', r.erroMtp);
