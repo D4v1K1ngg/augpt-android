@@ -82,9 +82,19 @@ class AuGPTFerramentas : Plugin() {
     private var seletorManga: ActivityResultLauncher<Array<String>>? = null
     private var chamadaManga: PluginCall? = null
     private var pedidoCaptura: ActivityResultLauncher<Intent>? = null
+    private var seletorMomento: ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest>? = null
+    private var chamadaMomento: PluginCall? = null
     private var chamadaBolha: PluginCall? = null
 
     override fun load() {
+        seletorMomento = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            val call = chamadaMomento ?: return@registerForActivityResult
+            chamadaMomento = null
+            if (uri == null) return@registerForActivityResult call.reject("cancelado")
+            escopo.launch {
+                try { call.resolve(Momentos.importar(context, uri, nomeArquivo(uri))) } catch (t: Throwable) { call.reject(t.message ?: t.toString()) }
+            }
+        }
         pedidoCaptura = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             val call = chamadaBolha ?: return@registerForActivityResult
             chamadaBolha = null
@@ -590,6 +600,63 @@ class AuGPTFerramentas : Plugin() {
                 call.reject(t.message ?: t.toString())
             }
         }
+    }
+
+    /* ------------------------------ momentos nos vídeos ------------------------------ */
+
+    @PluginMethod
+    fun momentosEscolher(call: PluginCall) {
+        chamadaMomento = call
+        seletorMomento?.launch(androidx.activity.result.PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) ?: call.reject("indisponível")
+    }
+
+    @PluginMethod
+    fun momentosLista(call: PluginCall) { escopo.launch { call.resolve(JSObject().put("videos", Momentos.lista(context))) } }
+
+    /** Indexa em segundo plano. Eventos "momentosProgresso" { id, feitas, total, fim, erro }. */
+    @PluginMethod
+    fun momentosIndexar(call: PluginCall) {
+        val id = call.getString("id") ?: return call.reject("sem id")
+        if (Momentos.trabalhando != null) return call.reject("Já estou lendo outro vídeo.")
+        if (!Embed2.instalado(context)) return call.reject("Baixe o EmbeddingGemma 2 primeiro.")
+        call.resolve()
+        escopo.launch {
+            try {
+                Momentos.indexar(context, id) { f, t -> notifyListeners("momentosProgresso", JSObject().put("id", id).put("feitas", f).put("total", t)) }
+                notifyListeners("momentosProgresso", JSObject().put("id", id).put("fim", true))
+            } catch (t: Throwable) {
+                notifyListeners("momentosProgresso", JSObject().put("id", id).put("fim", true).put("erro", if (Momentos.cancelar) "" else (t.message ?: t.toString())))
+            }
+        }
+    }
+
+    @PluginMethod
+    fun momentosParar(call: PluginCall) { Momentos.cancelar = true; call.resolve() }
+
+    @PluginMethod
+    fun momentosBuscar(call: PluginCall) {
+        val id = call.getString("id") ?: return call.reject("sem id")
+        val texto = call.getString("texto") ?: return call.reject("sem texto")
+        val k = call.getInt("k", 5) ?: 5
+        escopo.launch {
+            try { call.resolve(JSObject().put("momentos", Momentos.buscar(context, id, texto, k))) } catch (t: Throwable) { call.reject(t.message ?: t.toString()) }
+        }
+    }
+
+    @PluginMethod
+    fun momentosClipe(call: PluginCall) {
+        val id = call.getString("id") ?: return call.reject("sem id")
+        val ini = call.data.optLong("inicio", 0L)
+        val fim = call.data.optLong("fim", 0L)
+        escopo.launch {
+            try { call.resolve(JSObject().put("onde", Momentos.salvarClipe(context, id, ini, fim))) } catch (t: Throwable) { call.reject(t.message ?: t.toString()) }
+        }
+    }
+
+    @PluginMethod
+    fun momentosApagar(call: PluginCall) {
+        val id = call.getString("id")?.takeIf { Regex("^v\\d+$").matches(it) } ?: return call.reject("id inválido")
+        escopo.launch { Momentos.pasta(context, id).deleteRecursively(); call.resolve() }
     }
 
     /* ------------------------------ EmbeddingGemma 2 ------------------------------ */
