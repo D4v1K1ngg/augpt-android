@@ -164,6 +164,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+            <service android:name=".ServicoBolhaManga" android:exported="false" android:foregroundServiceType="mediaProjection" />
     </application>
 
     <!-- Permissions -->
@@ -177,6 +178,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- bolha de tradução do mangá: fica por cima dos apps e captura a tela quando tocada -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- atualizar o próprio app (abre o instalador do Android com o APK novo; o usuário confirma) -->

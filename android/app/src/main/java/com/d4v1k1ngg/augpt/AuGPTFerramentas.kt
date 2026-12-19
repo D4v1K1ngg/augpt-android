@@ -81,8 +81,18 @@ class AuGPTFerramentas : Plugin() {
 
     private var seletorManga: ActivityResultLauncher<Array<String>>? = null
     private var chamadaManga: PluginCall? = null
+    private var pedidoCaptura: ActivityResultLauncher<Intent>? = null
+    private var chamadaBolha: PluginCall? = null
 
     override fun load() {
+        pedidoCaptura = activity.registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+            val call = chamadaBolha ?: return@registerForActivityResult
+            chamadaBolha = null
+            if (r.resultCode != android.app.Activity.RESULT_OK || r.data == null) return@registerForActivityResult call.reject("A captura da tela não foi permitida.")
+            val i = Intent(context, ServicoBolhaManga::class.java).putExtra("codigo", r.resultCode).putExtra("dados", r.data)
+            androidx.core.content.ContextCompat.startForegroundService(context, i)
+            call.resolve(JSObject().put("ativo", true))
+        }
         seletorManga = activity.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             val call = chamadaManga ?: return@registerForActivityResult
             chamadaManga = null
@@ -138,6 +148,35 @@ class AuGPTFerramentas : Plugin() {
                 call.reject(t.message ?: t.toString())
             }
         }
+    }
+
+    /**
+     * Bolha flutuante que traduz a tela de qualquer app. Precisa de "sobrepor a outros apps" e,
+     * a cada vez que liga, da permissão de capturar a tela (o Android pergunta sempre).
+     */
+    @PluginMethod
+    fun mangaBolha(call: PluginCall) {
+        val ligar = call.getBoolean("ligar", true) ?: true
+        if (!ligar) {
+            context.startService(Intent(context, ServicoBolhaManga::class.java).setAction(ServicoBolhaManga.ACAO_PARAR))
+            return call.resolve(JSObject().put("ativo", false))
+        }
+        call.getString("idioma")?.let { ServicoBolhaManga.prefs(context).edit().putString("idioma", it).apply() }
+        if (ServicoBolhaManga.ativo) return call.resolve(JSObject().put("ativo", true))
+        if (!android.provider.Settings.canDrawOverlays(context)) {
+            val i = Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(i)
+            return call.reject("sobreposicao")
+        }
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as android.media.projection.MediaProjectionManager
+        chamadaBolha = call
+        pedidoCaptura?.launch(mpm.createScreenCaptureIntent()) ?: call.reject("indisponível")
+    }
+
+    @PluginMethod
+    fun mangaBolhaEstado(call: PluginCall) {
+        call.resolve(JSObject().put("ativo", ServicoBolhaManga.ativo).put("sobreposicao", android.provider.Settings.canDrawOverlays(context))
+            .put("idioma", ServicoBolhaManga.prefs(context).getString("idioma", "en")))
     }
 
     /** Lê o texto de uma página com a posição de cada bloco. idioma: en (latino), ja, ko, zh. */
