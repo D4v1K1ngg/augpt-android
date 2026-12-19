@@ -72,6 +72,8 @@ dependencies {
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"
     // leitura de texto em fotos (OCR) no aparelho, para ajudar o Gemma a identificar objetos e documentos
     implementation 'com.google.mlkit:text-recognition:16.0.1'
+    // EmbeddingGemma 2 (texto, fotos, vídeo e áudio no mesmo espaço): o mesmo que o Google AI Edge Gallery usa
+    implementation 'com.google.mediapipe:tasks-retrieval:1.2.0'
     // mangá em japonês, coreano (manhwa) e chinês (manhua): modelos baixados pelo Play Services na 1ª vez
     implementation 'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.1'
     implementation 'com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1'

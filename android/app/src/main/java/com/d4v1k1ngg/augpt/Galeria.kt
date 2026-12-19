@@ -17,9 +17,10 @@ import kotlin.math.roundToInt
  * Galeria por sentido: um vetor do MobileCLIP para cada foto do celular (int8, 512 números), guardado no
  * app. A busca compara o vetor do texto ("controle do ar-condicionado") com todos. Nada sai do celular.
  */
-class Galeria(private val ctx: Context) {
+class Galeria(private val ctx: Context, nome: String = "indice") {
     private val pasta = File(ctx.filesDir, "galeria").apply { mkdirs() }
-    private val arquivo = File(pasta, "indice.bin")
+    private val arquivo = File(pasta, "$nome.bin")
+    private val temporario = File(pasta, "$nome.tmp")
 
     class Item(val id: Long, val data: Long, val v: ByteArray)
 
@@ -50,7 +51,7 @@ class Galeria(private val ctx: Context) {
     @Synchronized
     fun salvar() {
         val l = itens ?: return
-        val tmp = File(pasta, "indice.tmp")
+        val tmp = temporario
         DataOutputStream(tmp.outputStream().buffered()).use { out ->
             out.writeInt(l.size)
             out.writeInt(l.firstOrNull()?.v?.size ?: 512)
@@ -90,7 +91,7 @@ class Galeria(private val ctx: Context) {
      * Indexa as fotos que faltam (mais novas primeiro). aoProgresso(feitas, total). Tira do índice as que
      * foram apagadas do celular.
      */
-    fun indexar(clip: Clip, aoProgresso: (Int, Int) -> Unit) {
+    fun indexar(vetorizar: (Bitmap) -> FloatArray, lado: Int, aoProgresso: (Int, Int) -> Unit) {
         if (trabalhando) return
         trabalhando = true
         cancelar = false
@@ -106,8 +107,8 @@ class Galeria(private val ctx: Context) {
             aoProgresso(total - faltam.size, total)
             for ((id, data) in faltam) {
                 if (cancelar) break
-                val b = miniatura(id, 256) ?: continue
-                val v = try { clip.vetorImagem(b) } catch (_: Throwable) { null }
+                val b = miniatura(id, lado) ?: continue
+                val v = try { vetorizar(b) } catch (_: Throwable) { null }
                 b.recycle()
                 if (v != null) {
                     synchronized(this) { l.add(Item(id, data, quantizar(v))) }
@@ -133,6 +134,14 @@ class Galeria(private val ctx: Context) {
             notas[i] = d / 127f
         }
         return l.indices.sortedByDescending { notas[it] }.take(k).map { Triple(l[it].id, l[it].data, notas[it]) }
+    }
+
+    /** Fotos parecidas com uma foto já lida (compara o vetor dela com os outros). */
+    fun parecidas(id: Long, k: Int): List<Triple<Long, Long, Float>> {
+        val l = synchronized(this) { carregar().toList() }
+        val alvo = l.firstOrNull { it.id == id }?.v ?: return emptyList()
+        val f = FloatArray(alvo.size) { alvo[it] / 127f }
+        return buscar(f, k + 1).filter { it.first != id }.take(k)
     }
 
     /** Miniatura em arquivo (para a tela mostrar). */

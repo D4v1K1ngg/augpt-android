@@ -498,7 +498,10 @@ class AuGPTFerramentas : Plugin() {
 
     /* ------------------------------ galeria por sentido (MobileCLIP) ------------------------------ */
 
-    private val galeria by lazy { Galeria(context) }
+    private val galeriaClip by lazy { Galeria(context) }
+    private val galeriaEg2 by lazy { Galeria(context, "indice-eg2") }
+    /** Com o EmbeddingGemma 2 baixado, a galeria usa ele (entende português e é bem melhor); senão o MobileCLIP. */
+    private val galeria get() = if (Embed2.instalado(context)) galeriaEg2 else galeriaClip
     private var clipGaleria: Clip? = null
     private fun aliasFotos() = if (Build.VERSION.SDK_INT >= 33) "fotos" else "fotosAntigo"
     private fun temFotos() = getPermissionState(aliasFotos()) == com.getcapacitor.PermissionState.GRANTED ||
@@ -506,7 +509,10 @@ class AuGPTFerramentas : Plugin() {
 
     @PluginMethod
     fun galeriaEstado(call: PluginCall) {
-        call.resolve(JSObject().put("permitido", temFotos()).put("indexadas", galeria.quantidade).put("trabalhando", galeria.trabalhando))
+        val g = galeria
+        val total = if (temFotos()) try { g.fotosDoAparelho().size } catch (_: Throwable) { -1 } else -1
+        call.resolve(JSObject().put("permitido", temFotos()).put("indexadas", g.quantidade).put("trabalhando", g.trabalhando)
+            .put("motor", if (g === galeriaEg2) "eg2" else "clip").put("total", total))
     }
 
     @PluginMethod
@@ -532,7 +538,9 @@ class AuGPTFerramentas : Plugin() {
         call.resolve()
         escopo.launch {
             try {
-                galeria.indexar(clipPronto()) { f, t -> notifyListeners("galeriaProgresso", JSObject().put("feitas", f).put("total", t)) }
+                val g = galeria
+                if (g === galeriaEg2) g.indexar({ b -> Embed2.imagem(context, b) }, 384) { f, t -> notifyListeners("galeriaProgresso", JSObject().put("feitas", f).put("total", t)) }
+                else { val c = clipPronto(); g.indexar({ b -> c.vetorImagem(b) }, 256) { f, t -> notifyListeners("galeriaProgresso", JSObject().put("feitas", f).put("total", t)) } }
                 notifyListeners("galeriaProgresso", JSObject().put("feitas", galeria.quantidade).put("fim", true))
             } catch (t: Throwable) {
                 notifyListeners("galeriaProgresso", JSObject().put("erro", t.message ?: t.toString()).put("fim", true))
@@ -553,17 +561,27 @@ class AuGPTFerramentas : Plugin() {
         call.resolve()
     }
 
-    /** { ids: [tokens do CLIP], k } → { fotos: [{ id, data, nota, miniatura }] } */
+    /**
+     * { texto, k } (EmbeddingGemma 2) ou { ids: [tokens do CLIP], k } ou { parecidaCom: id, k }
+     * → { fotos: [{ id, data, nota, miniatura }] }
+     */
     @PluginMethod
     fun galeriaBuscar(call: PluginCall) {
-        val a = call.getArray("ids") ?: return call.reject("sem texto")
-        val ids = LongArray(a.length()) { a.getLong(it) }
         val k = call.getInt("k", 24) ?: 24
+        val texto = call.getString("texto")
+        val parecida = call.data.optLong("parecidaCom", -1L)
+        val a = call.getArray("ids")
+        if (texto == null && a == null && parecida < 0) return call.reject("sem texto")
         escopo.launch {
             try {
-                val v = clipPronto().vetorTexto(ids)
+                val g = galeria
+                val lista = when {
+                    parecida >= 0 -> g.parecidas(parecida, k)
+                    g === galeriaEg2 -> g.buscar(Embed2.texto(context, texto ?: ""), k)
+                    else -> g.buscar(clipPronto().vetorTexto(LongArray(a!!.length()) { a.getLong(it) }), k)
+                }
                 val r = JSArray()
-                for ((id, data, nota) in galeria.buscar(v, k)) {
+                for ((id, data, nota) in lista) {
                     val mini = galeria.miniaturaEmArquivo(id) ?: continue
                     r.put(JSObject().put("id", id).put("data", data).put("nota", nota.toDouble()).put("miniatura", mini.absolutePath))
                 }
@@ -571,6 +589,39 @@ class AuGPTFerramentas : Plugin() {
             } catch (t: Throwable) {
                 call.reject(t.message ?: t.toString())
             }
+        }
+    }
+
+    /* ------------------------------ EmbeddingGemma 2 ------------------------------ */
+
+    @PluginMethod
+    fun emb2Estado(call: PluginCall) {
+        call.resolve(JSObject().put("instalado", Embed2.instalado(context)).put("carregado", Embed2.carregado).put("processador", Embed2.noProcessador)
+            .put("url", Embed2.URL).put("arquivo", Embed2.ARQUIVO).put("pasta", Embed2.PASTA))
+    }
+
+    /** { textos: [...] } → { vetores: [[768 números], ...] } */
+    @PluginMethod
+    fun emb2Textos(call: PluginCall) {
+        val a = call.getArray("textos") ?: return call.reject("sem textos")
+        escopo.launch {
+            try {
+                val r = JSArray()
+                for (i in 0 until a.length()) r.put(JSArray(Embed2.texto(context, a.getString(i)).map { it.toDouble() }))
+                call.resolve(JSObject().put("vetores", r))
+            } catch (t: Throwable) { call.reject(t.message ?: t.toString()) }
+        }
+    }
+
+    @PluginMethod
+    fun emb2Liberar(call: PluginCall) { escopo.launch { Embed2.liberar(); call.resolve() } }
+
+    @PluginMethod
+    fun emb2Apagar(call: PluginCall) {
+        escopo.launch {
+            Embed2.liberar()
+            Embed2.arquivo(context).delete()
+            call.resolve()
         }
     }
 
