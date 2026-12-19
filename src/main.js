@@ -32,7 +32,8 @@ import * as notasMod from './notas.js';
 import { abrirNotas } from './ui/notas.js';
 import { abrirRecebido } from './ui/recebido.js';
 import { abrirTradutor, configurarTradutor } from './ui/tradutor.js';
-import { abrirGaleria, resultadosGaleria } from './ui/galeria.js';
+import { abrirGaleria, resultadosGaleria, videoAbertoAgora, fecharVideo } from './ui/galeria.js';
+import * as emb2 from './emb2.js';
 import * as memoria from './memoria.js';
 import * as ferramentas from './ferramentas.js';
 import { aparelho as infoAparelho } from './aparelho.js';
@@ -139,7 +140,8 @@ $('entrada').addEventListener('blur', () => setTimeout(() => document.body.class
 function abrirExplorar() {
   const itens = [
     ['manga', 'Mangá', 'livro', 'b-rosa', () => abrirManga()],
-    ['galeria', 'Galeria', 'imagem', 'b-azul', () => abrirGaleria()],
+    ['galeria', 'Fotos', 'imagem', 'b-azul', () => abrirGaleria('fotos')],
+    ['momentos', 'Momentos', 'lupa', 'b-verde', () => abrirGaleria('videos')],
     ['tradutor', 'Tradutor', 'onda', 'b-roxo', () => abrirTradutor()],
     ['rotinas', 'Rotinas', 'raio', 'b-ouro', () => abrirAjustes('rotinas')],
     ['memoria', 'Memória', 'lampada', 'b-ambar', () => abrirAjustes('memoria')],
@@ -161,6 +163,18 @@ function abrirExplorar() {
 $('gavetaGaleria').onclick = () => { fecharGaveta(); abrirGaleria(); };
 $('gavetaTradutor').onclick = () => { fecharGaveta(); abrirTradutor(); };
 $('gavetaManga').onclick = () => { fecharGaveta(); abrirManga(); };
+// foto escolhida na Busca de mídia → anexo no chat
+window.addEventListener('augpt-anexar-foto', async (ev) => {
+  try {
+    const c = await ferramentas.Ferramentas.galeriaCopiar({ id: ev.detail.id });
+    if (folhaAberta()) fecharFolha();
+    pendentes.push(await anexos.preparar(await arquivoComoFile(c.caminho, c.nome, 'image/jpeg')));
+    desenharAnexos();
+    aviso('Foto anexada: escreva o que quer saber');
+    entrada.focus();
+  } catch (e) { aviso(e.message, 4000); }
+});
+emb2.retomar();
 configurarManga({ garantirModelo: () => garantirModelo(), nomeModelo: () => modeloAtual()?.nome || '' });
 $('gavetaNotas').onclick = () => { fecharGaveta(); abrirNotas(); };
 
@@ -660,6 +674,7 @@ function desenharResposta(m) {
   el.innerHTML = `<div class="resposta">${md(m.content, m.fontes)}</div>`;
   if (m.pensamento) el.prepend(blocoPensamento(m.pensamento));
   if (m.imagensWeb?.length) el.querySelector('.resposta').after(blocoImagensWeb(m.imagensWeb));
+  if (m.atalhos?.length) el.querySelector('.resposta').after(blocoAtalhos(m.atalhos));
   if (m.identificacao?.length) el.append(blocoIdentificacao(m.identificacao));
   if (m.transcricao && m.transcricao !== m.content) el.append(blocoTranscricao(m.transcricao));
   if (m.acao) el.append(cartaoAcao(m));
@@ -1097,7 +1112,7 @@ async function enviar(texto) {
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
     const nomeModelo = (mFotos || mAudio || modeloAtual())?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / Math.min(cfg.contexto, modeloAtual()?.ctxMax || cfg.contexto)) * 100))}%` : ''}`;
-    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.imagensWeb?.length ? { imagensWeb: r.imagensWeb } : {}), ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
+    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.imagensWeb?.length ? { imagensWeb: r.imagensWeb } : {}), ...(r.atalhos?.length ? { atalhos: r.atalhos } : {}), ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
     if (blocoPensa) {
       blocoPensa.classList.remove('ativo');
       blocoPensa.open = false;
@@ -1110,6 +1125,7 @@ async function enviar(texto) {
     caixa.classList.remove('cursor');
     caixa.innerHTML = md(final, r.fontes);
     if (r.imagensWeb?.length) caixa.after(blocoImagensWeb(r.imagensWeb, r.tipo === 'produto'));
+    if (r.atalhos?.length) caixa.after(blocoAtalhos(r.atalhos));
     if (r.identificacao?.length) el.append(blocoIdentificacao(r.identificacao));
     if (r.transcricao && r.transcricao !== final) el.append(blocoTranscricao(r.transcricao));
     if (resposta.acao) el.append(cartaoAcao(resposta));
@@ -1576,6 +1592,28 @@ async function digitalizarDocumento() {
   }
 }
 
+/** Botões que levam à tela citada na resposta de ajuda ("Abrir Ajustes → Aparência"). */
+function blocoAtalhos(atalhos) {
+  const d = document.createElement('div');
+  d.className = 'atalhos-ajuda';
+  d.innerHTML = atalhos.map((a) => `<button class="botao pequeno secundario" data-tela="${esc(a.tela)}" type="button">Abrir ${esc(a.rotulo)} ${ICONES.direita}</button>`).join('');
+  d.onclick = (e) => { const b = e.target.closest('[data-tela]'); if (b) abrirTelaAjuda(b.dataset.tela); };
+  return d;
+}
+
+function abrirTelaAjuda(tela) {
+  const [onde, qual] = tela.split(':');
+  if (onde === 'ajustes') return abrirAjustes(qual);
+  if (onde === 'galeria') return abrirGaleria(qual);
+  if (onde === 'manga') return abrirManga();
+  if (onde === 'tradutor') return abrirTradutor();
+  if (onde === 'notas') return abrirNotas();
+  if (onde === 'biblioteca') return $('gavetaBiblioteca').click();
+  if (onde === 'explorar') return abrirExplorar();
+  if (onde === 'gaveta') return abrirGaveta();
+  entrada.focus();
+}
+
 /** Algo chegou de outro app (compartilhar ou texto selecionado): abre a folha com o que fazer. */
 async function receberCompartilhado(d) {
   if (!d || (!d.texto && !d.arquivos?.length && !d.digitalizado)) return;
@@ -1759,6 +1797,7 @@ if (motor.nativo) {
   App.addListener('backButton', () => {
     if (folhaAberta()) return voltarFolha();
     if (leitorAberto()) return fecharLeitor();
+    if (videoAbertoAgora()) return fecharVideo();
     if (gavetaAberta()) return fecharGaveta();
     if (estaOuvindo()) return pararDeOuvir();
     if (estado.gerando) return motor.parar();

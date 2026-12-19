@@ -838,3 +838,68 @@ body.digitando .nav-inferior { display: none; }
 .mg-bolha .botao { flex: none; }
 
 .dl-botoes { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+
+/* ------------------------------ busca de mídia (fotos e momentos) ------------------------------ */
+.mid-chip { display: flex; align-items: center; gap: 8px; width: max-content; margin: 0 auto 12px; padding: 7px 14px; border-radius: 20px; background: var(--painel); border: 1px solid var(--linha); font-size: 13.5px; color: var(--mudo); }
+.mid-chip .ponto { width: 8px; height: 8px; border-radius: 50%; background: #8a8378; }
+.mid-chip .ponto.ok { background: #6fcf7d; box-shadow: 0 0 8px #6fcf7d88; }
+.mid-abas { display: flex; width: 100%; margin-bottom: 12px; }
+.mid-abas button { flex: 1; }
+.mid-corpo { display: flex; flex-direction: column; gap: 10px; }
+.mid-cartao { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 18px; background: var(--painel); border: 1px solid var(--linha); }
+.mid-cartao.col { flex-direction: column; align-items: stretch; gap: 8px; }
+.mid-cartao.destaque { border-color: rgba(226, 171, 71, .35); background: linear-gradient(135deg, rgba(226, 171, 71, .10), var(--painel) 60%); }
+.mid-cartao > div { flex: 1; min-width: 0; }
+.mid-cartao b { display: block; font-size: 15px; }
+.mid-cartao small { display: block; color: var(--mudo); font-size: 12.5px; margin-top: 2px; line-height: 1.4; }
+.mid-cartao .linha { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mid-cartao .dl { width: 100%; }
+.mid-busca { display: flex; align-items: center; gap: 8px; padding: 0 14px; height: 50px; border-radius: 26px; background: var(--fundo2); border: 1px solid var(--linha2); }
+.mid-busca svg { width: 18px; height: 18px; flex: none; opacity: .7; }
+.mid-busca input { flex: 1; min-width: 0; height: 100%; border: 0; background: none; color: var(--tinta); font: inherit; font-size: 15.5px; outline: none; }
+.botao.fantasma { background: none; border: 0; box-shadow: none; align-self: center; margin-top: 6px; opacity: .8; }
+.foto-gal small { font-variant-numeric: tabular-nums; }
+
+.vid-grade { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.vid-card { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: none; color: var(--tinta); text-align: left; }
+.vid-capa { position: relative; display: block; aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: #1c1916; border: 1px solid var(--linha); }
+.vid-capa img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vid-capa em { position: absolute; left: 10px; bottom: 8px; font-style: normal; font-weight: 600; font-size: 13px; color: #fff; text-shadow: 0 1px 4px #000c; }
+.vid-card.novo { align-items: stretch; }
+.vid-card.novo span { display: flex; align-items: center; justify-content: center; aspect-ratio: 1; border-radius: 18px; border: 1.5px dashed var(--linha2); background: rgba(226, 171, 71, .06); font-size: 46px; font-weight: 300; color: var(--ouro); }
+.vid-nome { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.vid-estado { font-size: 12px; color: var(--ouro2); text-align: center; }
+
+.visor-midia { position: fixed; inset: 0; z-index: 75; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 20px; background: #000e; }
+.visor-midia img { max-width: 100%; max-height: 66vh; border-radius: 14px; object-fit: contain; }
+.visor-midia .fechar { position: absolute; top: calc(12px + var(--topo-seg, 0px)); right: 12px; }
+.visor-botoes { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+
+.video-momentos { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: #0b0a09; color: #f2efe9; }
+.video-momentos .mg-barra { position: static; }
+.vm-player { position: relative; background: #000; }
+.vm-player video { width: 100%; max-height: 46vh; display: block; background: #000; }
+.vm-linha { position: relative; height: 4px; background: #ffffff1a; }
+.vm-trecho { position: absolute; top: 0; bottom: 0; background: var(--ouro); border-radius: 2px; box-shadow: 0 0 6px var(--ouro); }
+.vm-painel { flex: 1; overflow-y: auto; padding: 14px 14px calc(18px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 12px; }
+.vm-busca { display: flex; gap: 8px; align-items: center; }
+.vm-busca .mid-busca { flex: 1; background: #1c1916; border-color: #ffffff22; }
+.vm-busca .mid-busca input { color: #f2efe9; }
+.vm-k { display: flex; border-radius: 22px; border: 1px solid #ffffff22; overflow: hidden; flex: none; }
+.vm-k button { width: 38px; height: 44px; border: 0; background: none; color: #a89f90; font: inherit; font-weight: 600; }
+.vm-k button.sel { background: #2a251f; color: #f5d48a; }
+.vm-resultados { display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 6px; scroll-snap-type: x mandatory; }
+.vm-res { position: relative; flex: none; width: 128px; aspect-ratio: 3 / 4; padding: 0; border-radius: 16px; overflow: hidden; border: 2px solid #ffffff22; background: #1c1916; scroll-snap-align: start; }
+.vm-res.sel { border-color: var(--ouro); box-shadow: 0 0 0 3px rgba(226, 171, 71, .25); }
+.vm-res img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vm-nota { position: absolute; top: 6px; left: 6px; padding: 2px 8px; border-radius: 10px; background: #000a; color: #fff; font-size: 12.5px; font-weight: 600; }
+.vm-tempo { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 6px 6px; background: linear-gradient(transparent, #000c); color: #fff; font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.vm-ler { display: flex; flex-direction: column; gap: 10px; align-items: stretch; padding: 16px; border-radius: 18px; background: #1c1916; border: 1px solid #ffffff1a; }
+.vm-ler small { color: #a89f90; }
+.vm-ler .botao { align-self: center; }
+.video-momentos .icone svg { stroke: #f2efe9; }
+
+.atalhos-ajuda { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.atalhos-ajuda .botao svg { width: 14px; height: 14px; }
+.mid-rodape { display: flex; justify-content: center; }
+.mid-rodape .botao.fantasma { margin-top: 2px; }

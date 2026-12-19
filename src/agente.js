@@ -9,7 +9,8 @@
  *    (embed-paginas.js), e páginas fora do assunto caem (mesma margem de 0,25 da melhor);
  *  - antes de escrever, o modelo confere se as fontes respondem; se não, uma 2ª rodada mirada no que falta.
  */
-import { cfg } from './estado.js';
+import { cfg, acharModelo } from './estado.js';
+import * as ajuda from './ajuda.js';
 import { conversar } from './motor.js';
 import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
 import * as visao from './visao.js';
@@ -384,6 +385,17 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   if (!imagens.length && !documentos.length && pedidoDeImagens(pergunta)) {
     const r = await responderImagens(pergunta, historico, ui);
     if (r) return { ...r, uso };
+  }
+  // pergunta sobre o próprio app ("onde mudo o tema?"): responde com o mapa das telas e botões para abrir
+  if (!imagens.length && !documentos.length && ajuda.sobreOApp(pergunta)) {
+    ui.etapa('escrever', { semPesquisa: true });
+    const { sis: base, atalhos } = ajuda.prompt(pergunta, acharModelo(cfg.modelo)?.nome);
+    const sis = comResumo(base);
+    const r = await conversar(
+      [{ role: 'system', content: sis }, ...hist(sis, 700, 2, 600), { role: 'user', content: pergunta }],
+      final({ maxTokens: 700, temperatura: 0.3, aoToken: ui.texto }),
+    );
+    return { ...r, fontes: [], uso, atalhos, tipo: 'ajuda' };
   }
   if (celular && !imagens.length && !documentos.length && acoes.provavel(pergunta)) {
     const r = await responderAcao(pergunta, historico, { ui, comResumo, final, hist, conversaAtual: conversaId }).catch((e) => {

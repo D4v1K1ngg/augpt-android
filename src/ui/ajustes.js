@@ -63,7 +63,7 @@ const SECOES = [
   ['memoria', 'Memória', 'O que o AuGPT sabe sobre você', ICONES.lampada || ICONES.info],
   ['notificacoes', 'Resumo de notificações', '“O que eu perdi?” · tudo fica no celular', ICONES.sino || ICONES.info],
   ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
-  ['aparencia', 'Aparência', 'Tamanho do texto', ICONES.pincel],
+  ['aparencia', 'Aparência', 'Tema claro ou escuro e tamanho do texto', ICONES.pincel],
   ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
   ['segundo', 'Segundo plano', 'Notificações e continuar fora da tela', ICONES.sino || ICONES.info],
   ['avancado', 'Avançado', 'GPU, MTP, núcleos e memória', ICONES.engrenagem],
