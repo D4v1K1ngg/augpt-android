@@ -53,7 +53,10 @@ object Lembretes {
         // se o horário já passou e repete, pula para a próxima vez
         var quando = item.optLong("quando")
         val repetir = item.optString("repetir", "nao")
-        while (repetir != "nao" && quando < System.currentTimeMillis() - 60_000) quando = proxima(quando, repetir)
+        // mensal: guarda o dia escolhido (dia 31 toca no último dia dos meses curtos e volta para 31 depois)
+        if (repetir == "mensal" && !item.has("dia")) item.put("dia", Calendar.getInstance().apply { timeInMillis = quando }.get(Calendar.DAY_OF_MONTH))
+        val dia = item.optInt("dia", 0)
+        while (repetir != "nao" && quando < System.currentTimeMillis() - 60_000) quando = proxima(quando, repetir, dia)
         item.put("quando", quando)
         itens.add(item)
         gravar(ctx, itens)
@@ -88,12 +91,17 @@ object Lembretes {
         prefs(ctx).edit().putString("pendencias", textos.toString()).apply()
     }
 
-    fun proxima(quando: Long, repetir: String): Long {
+    fun proxima(quando: Long, repetir: String, dia: Int = 0): Long {
         val c = Calendar.getInstance().apply { timeInMillis = quando }
         when (repetir) {
             "diario" -> c.add(Calendar.DAY_OF_YEAR, 1)
             "semanal" -> c.add(Calendar.WEEK_OF_YEAR, 1)
-            "mensal" -> c.add(Calendar.MONTH, 1)
+            "mensal" -> {
+                val alvo = if (dia > 0) dia else c.get(Calendar.DAY_OF_MONTH)
+                c.set(Calendar.DAY_OF_MONTH, 1)
+                c.add(Calendar.MONTH, 1)
+                c.set(Calendar.DAY_OF_MONTH, minOf(alvo, c.getActualMaximum(Calendar.DAY_OF_MONTH)))
+            }
             "anual" -> c.add(Calendar.YEAR, 1)
             else -> return quando
         }
@@ -129,7 +137,7 @@ object Lembretes {
         for (it in itens) {
             val repetir = it.optString("repetir", "nao")
             var q = it.optLong("quando")
-            while (repetir != "nao" && q < agora - 60_000) q = proxima(q, repetir)
+            while (repetir != "nao" && q < agora - 60_000) q = proxima(q, repetir, it.optInt("dia", 0))
             it.put("quando", q)
             // um lembrete único que passou com o celular desligado ainda toca (logo depois de ligar)
             if (repetir == "nao" && q < agora) it.put("quando", agora + 30_000)
@@ -175,8 +183,9 @@ object Lembretes {
         }
         val repetir = item.optString("repetir", "nao")
         if (repetir != "nao") {
-            var q = proxima(item.optLong("quando"), repetir)
-            while (q < System.currentTimeMillis()) q = proxima(q, repetir)
+            val dia = item.optInt("dia", 0)
+            var q = proxima(item.optLong("quando"), repetir, dia)
+            while (q < System.currentTimeMillis()) q = proxima(q, repetir, dia)
             item.put("quando", q)
             salvar(ctx, item)
         } else if (id.endsWith("~adiado")) {
