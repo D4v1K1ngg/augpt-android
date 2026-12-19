@@ -338,7 +338,9 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.texto(parcial)     — resposta sendo escrita
  */
 export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '' } = {}, ui) {
-  const prof = PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal;
+  const prof = { ...(PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal) };
+  // contexto pequeno (modelos leves, 4096): trechos menores para caber pedido + fontes + resposta
+  if (contexto <= 4096) { prof.porPagina = Math.min(prof.porPagina, 1000); prof.paginas = Math.min(prof.paginas, 3); }
   // memória pessoal: fatos que o usuário pediu para guardar (os mais ligados à pergunta)
   const memo = await memoria.paraPrompt(pergunta).catch(() => '');
   const comResumo = (sis) => {

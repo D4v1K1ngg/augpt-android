@@ -817,9 +817,11 @@ class AuGPTNativo : Plugin() {
         val mtp = call.getString("mtp") ?: "auto"
         val querVisao = call.getBoolean("visao", false) ?: false
         val querAudio = call.getBoolean("audio", false) ?: false
+        // alguns modelos (LFM2.5-VL) só aceitam o codificador de imagem no processador
+        val visaoCpu = call.getBoolean("visaoCpu", false) ?: false
         // Gemma 4: quantos tokens cada imagem pode usar (70, 140, 280, 560 ou 1120); mais = enxerga mais detalhe
         val detalhe = call.getInt("detalheImagem", 0)?.takeIf { it in listOf(70, 140, 280, 560, 1120) }
-        val chave = "$caminho|$querGpu|$tokens|$mtp|$querVisao|$detalhe|$querAudio"
+        val chave = "$caminho|$querGpu|$tokens|$mtp|$querVisao|$detalhe|$querAudio|$visaoCpu"
         escopo.launch {
             if (motor != null && chave == chaveCarregada) {
                 call.resolve(JSObject().put("backend", backendAtual).put("mtp", mtpAtual).put("visao", visaoAtual).put("audio", audioAtual))
@@ -853,7 +855,7 @@ class AuGPTNativo : Plugin() {
                             maxNumTokens = tokens,
                             cacheDir = context.cacheDir.path,
                             speculativeDecodingConfig = SpeculativeDecodingConfig(mode = modoMtp(m)),
-                            visionBackend = if (v) (if (b == "gpu") Backend.GPU() else Backend.CPU()) else null,
+                            visionBackend = if (v) (if (b == "gpu" && !visaoCpu) Backend.GPU() else Backend.CPU()) else null,
                             maxNumImages = if (v) 4 else null,
                             // o áudio roda no processador (como no exemplo oficial do LiteRT-LM)
                             audioBackend = if (a) Backend.CPU() else null,

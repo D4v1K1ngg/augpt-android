@@ -32,6 +32,12 @@ export async function baixado(m) {
   }
 }
 
+/** Apaga um arquivo de modelo pelo nome (versões antigas do catálogo). */
+export async function apagarArquivo(nome) {
+  if (!nativo) return;
+  await Filesystem.deleteFile({ path: rel(nome), directory: Directory.External }).catch(() => {});
+}
+
 export async function apagar(m) {
   if (carregado?.id === m.id) await descarregar();
   if (!nativo) { const d = demoBaixados(); d.delete(m.id); localStorage.setItem('augpt.demo.baixados', JSON.stringify([...d])); return; }
@@ -66,6 +72,8 @@ export async function descarregar() {
 /** Carrega o modelo (ou reaproveita se já estiver com as mesmas opções). */
 export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mtp = 'auto', visao = true, detalheImagem = 1120, audio = true, forcar = false } = {}, aoProgresso) {
   const litert = m.motor === 'litert';
+  if (m.ctxMax) contexto = Math.min(contexto, m.ctxMax); // arquivos com cache fixo (modelos leves)
+  if (m.backend === 'cpu') gpu = false;
   if (forcar) carregado = carregado ? { ...carregado, chave: '' } : null;
   const comVisao = litert && !!m.visao && visao;
   const comAudio = litert && !!m.audio && audio;
@@ -80,7 +88,7 @@ export async function carregar(m, { threads = 6, contexto = 8192, gpu = true, mt
   }
   if (litert) {
     // LiteRT-LM (Gemma 4): tenta a GPU e o lado nativo cai para a CPU se ela não iniciar
-    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao, detalheImagem, audio: comAudio });
+    const r = await Nativo.litertCarregar({ caminho: await uri(m.arquivo), gpu, contexto, mtp, visao: comVisao, detalheImagem: m.visaoCpu ? 0 : detalheImagem, audio: comAudio, visaoCpu: !!m.visaoCpu });
     carregado = { id: m.id, chave, motor: 'litert', backend: r.backend, mtp: r.mtp, visao: !!r.visao, audio: !!r.audio, erroAudio: comAudio && !r.audio ? (r.erroAudio || 'sem detalhe') : '', pensar: 'nativo', sempre: m.pensa === 'sempre' };
     if (comAudio && !r.audio) console.warn('[motor] a parte de áudio não iniciou:', r.erroAudio);
     if (comVisao && !r.visao) console.warn('[motor] a parte de visão não iniciou:', r.erroVisao);

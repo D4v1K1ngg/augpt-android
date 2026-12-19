@@ -831,7 +831,7 @@ $('cancelarEdicao').onclick = () => { fimEdicao(); entrada.value = ''; ajustarAl
 /** Quanto do contexto do modelo a conversa inteira ocuparia (estimativa). */
 function usoDaMemoria() {
   const t = atual.mensagens.reduce((n, m) => n + tokensDe(m.content) + 8, tokensDe(atual.resumo || ''));
-  return t / (cfg.contexto || 8192);
+  return t / Math.min(cfg.contexto || 8192, modeloAtual()?.ctxMax || 1e9);
 }
 function atualizarMemoria(cortou = false) {
   const uso = usoDaMemoria();
@@ -1062,7 +1062,7 @@ async function enviar(texto) {
       : texto;
     const r = await responder(perguntaModelo, atual.mensagens, {
       // modelos leves leem pouco de cada vez: pesquisa curta (3 páginas, sem a 2ª rodada)
-      modo: cfg.modo, profundidade: modeloAtual()?.leve && cfg.profundidade !== 'rapida' ? 'rapida' : cfg.profundidade, contexto: cfg.contexto, resumo: atual.resumo || '', imagens, documentos,
+      modo: cfg.modo, profundidade: modeloAtual()?.leve && cfg.profundidade !== 'rapida' ? 'rapida' : cfg.profundidade, contexto: Math.min(cfg.contexto, modeloAtual()?.ctxMax || cfg.contexto), resumo: atual.resumo || '', imagens, documentos,
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
@@ -1092,7 +1092,7 @@ async function enviar(texto) {
     ultimoCorte = !!r.uso?.cortou;
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
     const nomeModelo = (mFotos || mAudio || modeloAtual())?.nome || '';
-    const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / cfg.contexto) * 100))}%` : ''}`;
+    const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / Math.min(cfg.contexto, modeloAtual()?.ctxMax || cfg.contexto)) * 100))}%` : ''}`;
     const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.imagensWeb?.length ? { imagensWeb: r.imagensWeb } : {}), ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
     if (blocoPensa) {
       blocoPensa.classList.remove('ativo');
@@ -1745,6 +1745,9 @@ ouvirEvento('baixou', (id) => {
   if (!cfg.modelo || cfg.modelo === id) trocarModelo(id);
   else if (!atual.mensagens.length) boasVindas();
 });
+
+// arquivos de modelos trocados no catálogo: apaga a versão velha
+import('./modelos.js').then(({ ARQUIVOS_ANTIGOS }) => { for (const a of ARQUIVOS_ANTIGOS || []) motor.apagarArquivo(a); }).catch(() => {});
 
 // voltar do Android: fecha folha/gaveta; no chat, para a fala/geração; senão minimiza
 if (motor.nativo) {

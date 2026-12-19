@@ -8,6 +8,9 @@
  */
 const HF = 'https://huggingface.co';
 
+/** Arquivos de versões antigas do catálogo (apagados na abertura para não ocupar espaço à toa). */
+export const ARQUIVOS_ANTIGOS = ['minicpm_wi4b32_wi8_afp32_gpu_opt.litertlm'];
+
 export const MODELOS = [
   {
     id: 'gemma4-e4b',
@@ -68,8 +71,10 @@ export const MODELOS = [
   {
     id: 'qwen35-2b',
     leve: true,
+    ctxMax: 4096, // o arquivo tem cache de 4096 tokens
+    backend: 'cpu', // no Android a ficha recomenda o processador: inicia em ~19 s (GPU ~90 s) e gera um pouco mais rápido
     nome: 'Qwen3.5 2B',
-    desc: 'Leve para o dia a dia: conversa, lembretes e comandos do celular, em bom português. Fraco em pesquisa longa.',
+    desc: 'Leve para o dia a dia: conversa, lembretes e comandos do celular, em bom português. Roda no processador (é mais rápido assim). Fraco em pesquisa longa.',
     arquivo: 'Qwen3.5-2B_int8.litertlm',
     url: `${HF}/litert-community/Qwen3.5-2B/resolve/main/Qwen3.5-2B_int8.litertlm`,
     gb: 2.12,
@@ -79,6 +84,7 @@ export const MODELOS = [
   {
     id: 'lfm25-1.2b',
     leve: true,
+    ctxMax: 4096, // o arquivo tem cache de 4096 tokens
     nome: 'LFM2.5 1.2B',
     desc: 'Muito rápido na GPU: respostas curtas e comandos. Substitui o LFM2 1.2B antigo.',
     arquivo: 'LFM2.5-1.2B-Instruct_int4_gpu.litertlm',
@@ -90,18 +96,22 @@ export const MODELOS = [
   {
     id: 'minicpm5-1b',
     leve: true,
+    ctxMax: 4096,
     nome: 'MiniCPM5 1B',
     desc: 'O mais leve de texto: bom quando o celular está com pouca memória livre.',
-    arquivo: 'minicpm_wi4b32_wi8_afp32_gpu_opt.litertlm',
-    url: `${HF}/litert-community/MiniCPM5-1B/resolve/main/minicpm_wi4b32_wi8_afp32_gpu_opt.litertlm`,
-    gb: 0.79,
+    // a versão da litert-community tem só 1024 tokens de entrada (não cabe o pedido do AuGPT): esta tem 4096
+    arquivo: 'MiniCPM5-1B-4k.litertlm',
+    url: `${HF}/Tdamre/MiniCPM5-1B-litert-lm/resolve/main/MiniCPM5-1B.litertlm`,
+    gb: 1.1,
     motor: 'litert',
     mtp: false,
   },
   {
     id: 'lfm25-vl-450m',
     leve: true,
+    ctxMax: 4096, // o arquivo tem cache de 4096 tokens
     visao: true,
+    visaoCpu: true, // o codificador de imagem dele falha na GPU (trava ao criar a conversa): roda no processador
     nome: 'LFM2.5-VL 450M',
     desc: 'Minúsculo e vê imagens: ler texto numa foto ou descrever algo rápido sem carregar o Gemma.',
     arquivo: 'LFM2.5-VL-450M_int4_fixB_v0200.litertlm',
