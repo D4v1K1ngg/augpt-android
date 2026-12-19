@@ -11,6 +11,7 @@ import { arquivoComoFile } from '../sistema.js';
 import { abrirFolha, empurrar, fecharFolha } from './folha.js';
 import { novaNotaCom } from './notas.js';
 import { abrirTradutor } from './tradutor.js';
+import { abrirMangaCom } from './manga.js';
 import { Ferramentas, nativo as temNativo } from '../ferramentas.js';
 
 const URL_SO = /^\s*(https?:\/\/\S+)\s*$/;
@@ -37,6 +38,7 @@ export function abrirRecebido(d, acoes) {
     add('ler', 'Ler o texto', 'Transcreve o que está escrito', 'arquivo', 'b-azul', () => acoes.enviar('Transcreva todo o texto que aparece na imagem, organizado.', d));
     add('extrair', 'Extrair dados', 'Datas, valores, contatos…', 'faisca', 'b-verde', () => acoes.enviar(EXTRAIR, d));
     add('traduzir', 'Traduzir', 'O texto da imagem', 'onda', 'b-roxo', () => acoes.enviar('Leia o texto da imagem e traduza para o português do Brasil.', d));
+    add('manga', 'Traduzir mangá', 'Tradução dentro dos balões', 'livro', 'b-rosa', () => { fecharFolha(); abrirMangaCom(imagens.map((a) => a.caminho)); });
   } else {
     const alvo = tipo === 'link' ? `esta página: ${link}` : tipo === 'documento' ? 'o arquivo' : 'este texto';
     const corpo = tipo === 'texto' ? `\n\n${texto}` : '';
@@ -45,6 +47,9 @@ export function abrirRecebido(d, acoes) {
     add('extrair', 'Extrair dados', 'Datas, valores, contatos, tarefas', 'faisca', 'b-verde', () => acoes.enviar(`${EXTRAIR}\n\n${tipo === 'link' ? `Página: ${link}` : tipo === 'documento' ? '' : texto}`, d, { semTexto: true }));
     if (tipo === 'texto' || d.digitalizado?.texto) add('traduzir', 'Traduzir', 'Offline, na hora', 'onda', 'b-roxo', () => abrirTradutor(texto || d.digitalizado.texto, 'pt'));
     else add('traduzir', 'Traduzir', 'Para o português', 'onda', 'b-roxo', () => acoes.enviar(`Traduza para o português do Brasil (se já estiver em português, traduza para o inglês) ${alvo}`, d, { semTexto: true }));
+    if (docs.some((a) => /\.(cbz|zip)$/i.test(a.nome || a.caminho) || (/pdf/.test(a.mime) && !d.digitalizado))) {
+      add('manga', 'Ler como mangá', 'Tradução dentro dos balões', 'livro', 'b-rosa', () => { fecharFolha(); abrirMangaCom(docs.map((a) => a.caminho)); });
+    }
     if (d.digitalizado?.pdf) {
       add('salvarPdf', 'Salvar PDF', 'Em Downloads/AuGPT', 'arquivo', 'b-azul', async () => {
         try {

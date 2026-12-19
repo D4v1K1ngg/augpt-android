@@ -15,6 +15,7 @@ import * as dl from './downloads.js';
 import * as embeddings from './embeddings.js';
 import { aparelho, avaliar, recomendar } from './aparelho.js';
 import { todosModelos } from './estado.js';
+import { abrirManga, configurarManga, leitorAberto, fecharLeitor } from './ui/manga.js';
 import { folhaAberta, voltarFolha, fecharFolha, abrirFolha } from './ui/folha.js';
 import { abrirAjustes, configurarAjustes, aplicarAparencia, atualizarPainelSearxng } from './ui/ajustes.js';
 import { abrirSeletor, configurarSeletor } from './ui/seletor.js';
@@ -137,6 +138,7 @@ $('entrada').addEventListener('blur', () => setTimeout(() => document.body.class
 /** Explorar: as outras ferramentas do AuGPT numa grade. */
 function abrirExplorar() {
   const itens = [
+    ['manga', 'Mangá', 'livro', 'b-rosa', () => abrirManga()],
     ['galeria', 'Galeria', 'imagem', 'b-azul', () => abrirGaleria()],
     ['tradutor', 'Tradutor', 'onda', 'b-roxo', () => abrirTradutor()],
     ['rotinas', 'Rotinas', 'raio', 'b-ouro', () => abrirAjustes('rotinas')],
@@ -158,6 +160,8 @@ function abrirExplorar() {
 
 $('gavetaGaleria').onclick = () => { fecharGaveta(); abrirGaleria(); };
 $('gavetaTradutor').onclick = () => { fecharGaveta(); abrirTradutor(); };
+$('gavetaManga').onclick = () => { fecharGaveta(); abrirManga(); };
+configurarManga({ garantirModelo: () => garantirModelo(), nomeModelo: () => modeloAtual()?.nome || '' });
 $('gavetaNotas').onclick = () => { fecharGaveta(); abrirNotas(); };
 
 $('btnPensar').onclick = () => {
@@ -1753,6 +1757,7 @@ import('./modelos.js').then(({ ARQUIVOS_ANTIGOS }) => { for (const a of ARQUIVOS
 if (motor.nativo) {
   App.addListener('backButton', () => {
     if (folhaAberta()) return voltarFolha();
+    if (leitorAberto()) return fecharLeitor();
     if (gavetaAberta()) return fecharGaveta();
     if (estaOuvindo()) return pararDeOuvir();
     if (estado.gerando) return motor.parar();

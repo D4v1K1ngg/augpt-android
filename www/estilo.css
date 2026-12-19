@@ -799,3 +799,36 @@ body.digitando .nav-inferior { display: none; }
 
 .selo.leve { background: rgba(110, 182, 255, .14); color: #8cc4ff; border-color: rgba(110, 182, 255, .3); }
 [data-tema="claro"] .selo.leve { color: #2a6cc0; }
+
+/* ------------------------------ mangá ------------------------------ */
+.mg-capa { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--linha); border-radius: 16px; background: var(--painel); margin-bottom: 12px; }
+.mg-capa b { display: block; } .mg-capa small { color: var(--mudo); font-size: 13px; }
+.botao.largo { width: 100%; justify-content: center; padding: 13px; font-size: 15px; }
+.folha-corpo .segmentado[data-campo^="manga"] { display: flex; width: 100%; }
+.folha-corpo .segmentado[data-campo^="manga"] button { flex: 1; }
+.mg-lista { display: flex; flex-direction: column; gap: 8px; }
+.mg-item { display: flex; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--linha); border-radius: 14px; background: var(--painel); }
+.mg-item img { width: 48px; height: 66px; object-fit: cover; border-radius: 8px; background: #222; flex: none; }
+.mg-info { flex: 1; min-width: 0; } .mg-info b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mg-info small { color: var(--mudo); font-size: 12.5px; }
+
+.leitor-manga { position: fixed; inset: 0; z-index: 70; background: #0b0a09; display: flex; flex-direction: column; color: #f2efe9; }
+.mg-barra { position: absolute; top: 0; left: 0; right: 0; z-index: 3; display: flex; align-items: center; gap: 8px; padding: calc(8px + var(--topo-seg, 0px)) 10px 8px; background: linear-gradient(#0b0a09f2, #0b0a09cc); backdrop-filter: blur(10px); transition: transform .25s; }
+.leitor-manga.sem-barra .mg-barra { transform: translateY(-110%); }
+.mg-titulo { flex: 1; min-width: 0; } .mg-titulo b { display: block; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mg-titulo small { color: #a89f90; font-size: 12px; }
+.mg-paginas { flex: 1; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding-top: calc(58px + var(--topo-seg, 0px)); }
+.mg-pag { position: relative; width: 100%; container-type: inline-size; background: #161412; }
+.mg-pag img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; user-select: none; -webkit-user-drag: none; }
+.mg-camada { position: absolute; inset: 0; pointer-events: none; }
+.leitor-manga.original .mg-camada, .leitor-manga.espiar .mg-camada { display: none; }
+.mg-apaga { position: absolute; border-radius: 6px; }
+.mg-texto { position: absolute; display: flex; align-items: center; justify-content: center; text-align: center; font: 700 calc(var(--fs) * 1cqw) / 1.1 "Roboto Condensed", "Arial Narrow", sans-serif-condensed, sans-serif; letter-spacing: -.01em; overflow: visible; word-break: break-word; }
+.mg-texto.caixa { border-radius: 8px; box-shadow: 0 0 0 1px #0003; padding: .3cqw; }
+.mg-status { position: absolute; left: 50%; top: 12px; transform: translateX(-50%); z-index: 2; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: center; max-width: 90%; padding: 7px 12px; border-radius: 20px; background: #000c; color: #fff; font-size: 13px; }
+.mg-status.erro { background: #5a1c14ee; border-radius: 14px; }
+.mg-roda { width: 13px; height: 13px; border: 2px solid #fff4; border-top-color: #f5d48a; border-radius: 50%; animation: girar .8s linear infinite; }
+@keyframes girar { to { transform: rotate(360deg); } }
+.mg-menu { position: absolute; top: calc(62px + var(--topo-seg, 0px)); right: 10px; z-index: 4; width: min(320px, 92vw); display: flex; flex-direction: column; gap: 8px; padding: 14px; border-radius: 16px; background: #1c1916; border: 1px solid #ffffff1a; box-shadow: 0 10px 30px #0008; }
+.mg-menu b { font-size: 13px; color: #a89f90; margin-top: 4px; }
+.mg-menu .segmentado { display: flex; } .mg-menu .segmentado button { flex: 1; color: #cfc6b8; } .mg-menu .segmentado button.sel { color: #f5d48a; background: #2a251f; }
+.leitor-manga .icone svg { stroke: #f2efe9; }
+.mg-menu[hidden], .mg-status[hidden] { display: none; }
