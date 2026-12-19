@@ -1547,6 +1547,7 @@ async function abrirTelaPedida(d) {
     if (folhaAberta()) fecharFolha();
     if (gavetaAberta()) fecharGaveta();
     if (tela === 'notas') abrirNotas();
+    else if (tela === 'manga') abrirManga();
     else if (tela === 'nova') { novaConversa(); entrada.focus(); }
     else if (tela === 'ditar') { if (!estado.gerando) $('btnMic').click(); }
     else if (tela === 'rotina') { const r = rotinas.pegar(d.texto); if (r) await rodarRotina(r); else aviso('Essa rotina não existe mais'); }

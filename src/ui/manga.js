@@ -6,7 +6,7 @@
 import { $, aviso, cfg, salvarCfg, ICONES } from '../estado.js';
 import { esc } from '../md.js';
 import * as M from '../manga.js';
-import { nativo } from '../ferramentas.js';
+import { nativo, Ferramentas } from '../ferramentas.js';
 import { abrirFolha, fecharFolha, redesenharFolha } from './folha.js';
 
 let garantirModelo = null;
@@ -38,6 +38,10 @@ const paginaInicio = {
       </div>
       <button class="botao largo" id="mgAbrir" type="button">+ Abrir capítulo</button>
       <p class="sx-nota" id="mgEstado">Imagens, CBZ, ZIP ou PDF. Dá também para compartilhar uma página do navegador com o AuGPT.</p>
+      <div class="mg-bolha">
+        <div><b>Bolha flutuante</b><small>Traduz a tela de qualquer app: navegador, Reddit, apps de mangá. 1 toque traduz, segurar arrasta, 2 toques abrem os ajustes. Toque na tradução para voltar ao original.</small></div>
+        <button class="botao secundario" id="mgBolha" type="button">Ligar bolha</button>
+      </div>
       <h3>Idioma do mangá</h3>
       ${segmentado('mangaIdioma', IDIOMAS, idioma())}
       <h3>Tradução</h3>
@@ -55,10 +59,12 @@ const paginaInicio = {
         if (!b) return;
         cfg[s.dataset.campo] = b.dataset.v;
         salvarCfg();
+        if (s.dataset.campo === 'mangaIdioma' && nativo) Ferramentas.mangaBolhaEstado().then((e) => { if (e.ativo) Ferramentas.mangaBolha({ ligar: true, idioma: b.dataset.v }); }).catch(() => {});
         redesenharFolha();
       };
     });
     $('mgAbrir').onclick = escolherCapitulo;
+    configurarBotaoBolha();
     el.querySelector('.mg-lista')?.addEventListener('click', async (e) => {
       const ap = e.target.closest('[data-apagar]');
       if (ap) {
@@ -71,6 +77,34 @@ const paginaInicio = {
     });
   },
 };
+
+/* ------------------------------ bolha flutuante ------------------------------ */
+
+async function configurarBotaoBolha() {
+  const b = $('mgBolha');
+  if (!b) return;
+  if (!nativo) { b.onclick = () => aviso('A bolha funciona no app instalado.'); return; }
+  const est = await Ferramentas.mangaBolhaEstado().catch(() => ({ ativo: false }));
+  b.textContent = est.ativo ? 'Desligar bolha' : 'Ligar bolha';
+  b.onclick = async () => {
+    b.disabled = true;
+    try {
+      if (est.ativo) {
+        await Ferramentas.mangaBolha({ ligar: false });
+        aviso('Bolha desligada');
+      } else {
+        await Ferramentas.mangaBolha({ ligar: true, idioma: idioma() });
+        aviso('Bolha ligada: abra o app do mangá e toque nela', 4500);
+      }
+    } catch (e) {
+      if (e.message === 'sobreposicao') aviso('Permita "Sobrepor a outros apps" para o AuGPT e toque em Ligar bolha de novo.', 6000);
+      else aviso(e.message, 5000);
+    } finally {
+      b.disabled = false;
+      setTimeout(() => { if ($('mgBolha')) configurarBotaoBolha(); }, 600);
+    }
+  };
+}
 
 export function abrirManga() {
   abrirFolha(paginaInicio);

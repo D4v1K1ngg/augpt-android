@@ -832,3 +832,7 @@ body.digitando .nav-inferior { display: none; }
 .mg-menu .segmentado { display: flex; } .mg-menu .segmentado button { flex: 1; color: #cfc6b8; } .mg-menu .segmentado button.sel { color: #f5d48a; background: #2a251f; }
 .leitor-manga .icone svg { stroke: #f2efe9; }
 .mg-menu[hidden], .mg-status[hidden] { display: none; }
+
+.mg-bolha { display: flex; gap: 12px; align-items: center; margin: 12px 0 4px; padding: 12px; border-radius: 16px; border: 1px dashed var(--linha2); background: var(--painel); }
+.mg-bolha b { display: block; } .mg-bolha small { display: block; color: var(--mudo); font-size: 12.5px; margin-top: 2px; }
+.mg-bolha .botao { flex: none; }
