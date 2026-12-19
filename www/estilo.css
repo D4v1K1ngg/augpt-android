@@ -836,3 +836,5 @@ body.digitando .nav-inferior { display: none; }
 .mg-bolha { display: flex; gap: 12px; align-items: center; margin: 12px 0 4px; padding: 12px; border-radius: 16px; border: 1px dashed var(--linha2); background: var(--painel); }
 .mg-bolha b { display: block; } .mg-bolha small { display: block; color: var(--mudo); font-size: 12.5px; margin-top: 2px; }
 .mg-bolha .botao { flex: none; }
+
+.dl-botoes { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }

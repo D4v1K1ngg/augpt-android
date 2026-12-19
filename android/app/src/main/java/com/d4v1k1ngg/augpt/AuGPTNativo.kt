@@ -247,6 +247,37 @@ class AuGPTNativo : Plugin() {
         call.resolve()
     }
 
+    /* ------------------------------ downloads próprios (velocidade, pausar, continuar) ------------------------------ */
+
+    @PluginMethod
+    fun baixar2Iniciar(call: PluginCall) {
+        val url = call.getString("url") ?: return call.reject("url vazia")
+        val arquivo = call.getString("arquivo") ?: return call.reject("arquivo vazio")
+        val pasta = call.getString("pasta") ?: "modelos"
+        val destino = File(context.getExternalFilesDir(null), "$pasta/$arquivo.parcial")
+        val t = Baixador.novo(context, url, destino, call.getString("titulo") ?: arquivo, call.getBoolean("dadosMoveis", true) ?: true)
+        call.resolve(JSObject().put("id", t.id))
+    }
+
+    @PluginMethod
+    fun baixar2Estado(call: PluginCall) {
+        val id = call.getString("id") ?: return call.reject("id vazio")
+        val t = Baixador.pegar(context, id) ?: Baixador.tarefasConcluidas[id] ?: return call.resolve(JSObject().put("estado", "sumiu"))
+        call.resolve(JSObject().put("estado", t.estado).put("motivo", t.motivo).put("bytes", t.bytes).put("total", t.total).put("velocidade", t.velocidade))
+    }
+
+    @PluginMethod
+    fun baixar2Pausar(call: PluginCall) { call.getString("id")?.let { Baixador.pausar(it) }; call.resolve() }
+
+    @PluginMethod
+    fun baixar2Continuar(call: PluginCall) { call.getString("id")?.let { Baixador.continuar(context, it) }; call.resolve() }
+
+    @PluginMethod
+    fun baixar2Cancelar(call: PluginCall) {
+        val id = call.getString("id") ?: return call.reject("id vazio")
+        Thread { Baixador.cancelar(id); call.resolve() }.start()
+    }
+
     /* ------------------------------ importar modelo do celular ------------------------------ */
 
     @PluginMethod

@@ -109,7 +109,8 @@ export const paginaModelos = {
       if (dl.baixando(m.id)) {
         const p = dl.progresso(m.id);
         botoes = `<div class="dl"><div class="barra"><i style="width:${((p?.p || 0) * 100).toFixed(1)}%"></i></div>
-          <div class="dl-linha"><span class="progresso-txt">${esc(dl.textoProgresso(m.id) || 'Começando…')}</span><button class="botao pequeno perigo" data-cancelar="${m.id}" type="button">Cancelar</button></div></div>`;
+          <div class="dl-linha"><span class="progresso-txt">${esc(dl.textoProgresso(m.id) || 'Começando…')}</span></div>
+          <div class="dl-botoes">${dl.podePausar(m.id) ? (p?.estado === 'pausado' ? `<button class="botao pequeno" data-continuar="${m.id}" type="button">▶ Continuar</button>` : `<button class="botao pequeno secundario" data-pausar="${m.id}" type="button">❚❚ Pausar</button>`) : ''}<button class="botao pequeno perigo" data-cancelar="${m.id}" type="button">Cancelar</button></div></div>`;
       } else if (tem) {
         botoes = `${emUso ? '<span class="selo">em uso</span>' : `<button class="botao pequeno" data-usar="${m.id}" type="button">Usar</button>`}
           <button class="botao pequeno perigo" data-apagar="${m.id}" type="button">Apagar</button>`;
@@ -146,6 +147,8 @@ export const paginaModelos = {
           if (!cfg.dadosMoveis) aviso('Baixando só no Wi-Fi. Dá para mudar logo abaixo.', 3500);
         }
         if (b.dataset.cancelar) await dl.cancelar(b.dataset.cancelar);
+        if (b.dataset.pausar) await dl.pausar(b.dataset.pausar);
+        if (b.dataset.continuar) await dl.continuar(b.dataset.continuar);
         if (b.dataset.usar) { await acoes.trocarModelo?.(b.dataset.usar); }
         if (b.dataset.apagar) {
           const m = acharModelo(b.dataset.apagar);
@@ -191,6 +194,8 @@ export const paginaModelos = {
         const temBarra = !!card.querySelector('.barra');
         if (temBarra !== dl.baixando(id)) { mudouEstado = true; return; }
         if (!temBarra) return;
+        // pausou/continuou: troca o botão
+        if (!!card.querySelector('[data-continuar]') !== (dl.progresso(id)?.estado === 'pausado') && dl.podePausar(id)) { mudouEstado = true; return; }
         card.querySelector('.barra i').style.width = `${((dl.progresso(id)?.p || 0) * 100).toFixed(1)}%`;
         card.querySelector('.progresso-txt').textContent = dl.textoProgresso(id) || 'Começando…';
       });
