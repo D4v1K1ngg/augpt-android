@@ -72,6 +72,10 @@ dependencies {
     implementation "com.microsoft.onnxruntime:onnxruntime-android:1.22.0"
     // leitura de texto em fotos (OCR) no aparelho, para ajudar o Gemma a identificar objetos e documentos
     implementation 'com.google.mlkit:text-recognition:16.0.1'
+    // mangá em japonês, coreano (manhwa) e chinês (manhua): modelos baixados pelo Play Services na 1ª vez
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.1'
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.1'
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.1'
     // Fase 3: scanner de documentos (bordas, perspectiva, PDF), tradutor offline e identificação do idioma
     implementation 'com.google.android.gms:play-services-mlkit-document-scanner:16.0.0'
     implementation 'com.google.mlkit:translate:17.0.3'

@@ -79,7 +79,23 @@ class AuGPTFerramentas : Plugin() {
     private var seletorVideo: ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest>? = null
     private var chamadaVideo: PluginCall? = null
 
+    private var seletorManga: ActivityResultLauncher<Array<String>>? = null
+    private var chamadaManga: PluginCall? = null
+
     override fun load() {
+        seletorManga = activity.registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            val call = chamadaManga ?: return@registerForActivityResult
+            chamadaManga = null
+            if (uris.isNullOrEmpty()) return@registerForActivityResult call.reject("cancelado")
+            escopo.launch {
+                try {
+                    val fontes = uris.map { u -> nomeArquivo(u) to { context.contentResolver.openInputStream(u) } }
+                    call.resolve(Manga.importar(context, fontes) { t -> notifyListeners("mangaEstado", JSObject().put("texto", t)) })
+                } catch (t: Throwable) {
+                    call.reject(t.message ?: t.toString())
+                }
+            }
+        }
         seletorVideo = activity.registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             val call = chamadaVideo ?: return@registerForActivityResult
             chamadaVideo = null
@@ -93,6 +109,66 @@ class AuGPTFerramentas : Plugin() {
             if (r.resultCode != android.app.Activity.RESULT_OK || res == null) return@registerForActivityResult call.reject("cancelado")
             escopo.launch { processarDigitalizacao(call, res) }
         }
+    }
+
+    /* ------------------------------ mangá ------------------------------ */
+
+    private fun nomeArquivo(u: Uri): String = try {
+        context.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+    } catch (_: Throwable) { null } ?: (u.lastPathSegment ?: "pagina.jpg")
+
+    /** Escolhe um capítulo: várias imagens, ou um CBZ/ZIP, ou um PDF. */
+    @PluginMethod
+    fun mangaEscolher(call: PluginCall) {
+        chamadaManga = call
+        seletorManga?.launch(arrayOf("image/*", "application/zip", "application/x-cbz", "application/vnd.comicbook+zip", "application/x-zip-compressed", "application/pdf", "application/octet-stream"))
+            ?: call.reject("indisponível")
+    }
+
+    /** Importa arquivos que já estão no celular (vindos do compartilhamento). */
+    @PluginMethod
+    fun mangaImportar(call: PluginCall) {
+        val caminhos = call.getArray("caminhos")?.let { a -> (0 until a.length()).map { a.getString(it).removePrefix("file://") } } ?: emptyList()
+        if (caminhos.isEmpty()) return call.reject("sem arquivos")
+        escopo.launch {
+            try {
+                val fontes = caminhos.map { c -> File(c).name to { File(c).inputStream() as java.io.InputStream? } }
+                call.resolve(Manga.importar(context, fontes) { t -> notifyListeners("mangaEstado", JSObject().put("texto", t)) })
+            } catch (t: Throwable) {
+                call.reject(t.message ?: t.toString())
+            }
+        }
+    }
+
+    /** Lê o texto de uma página com a posição de cada bloco. idioma: en (latino), ja, ko, zh. */
+    @PluginMethod
+    fun mangaLer(call: PluginCall) {
+        val caminho = call.getString("caminho")?.removePrefix("file://") ?: return call.reject("sem caminho")
+        val idioma = call.getString("idioma") ?: "en"
+        escopo.launch {
+            try { call.resolve(Manga.ler(caminho, idioma)) } catch (t: Throwable) { call.reject(t.message ?: t.toString()) }
+        }
+    }
+
+    /** Guarda a tradução de uma página (JSON ao lado da imagem). */
+    @PluginMethod
+    fun mangaSalvar(call: PluginCall) {
+        val caminho = call.getString("caminho")?.removePrefix("file://") ?: return call.reject("sem caminho")
+        val texto = call.getString("texto") ?: ""
+        escopo.launch {
+            try {
+                val f = File(caminho)
+                if (!f.canonicalPath.startsWith(File(context.filesDir, "manga").canonicalPath)) return@launch call.reject("fora da pasta do mangá")
+                f.writeText(texto)
+                call.resolve()
+            } catch (t: Throwable) { call.reject(t.message ?: t.toString()) }
+        }
+    }
+
+    @PluginMethod
+    fun mangaApagar(call: PluginCall) {
+        val id = call.getString("id")?.takeIf { Regex("^m\\d+$").matches(it) } ?: return call.reject("id inválido")
+        escopo.launch { Manga.pasta(context, id).deleteRecursively(); call.resolve() }
     }
 
     /* ------------------------------ controle do celular ------------------------------ */
