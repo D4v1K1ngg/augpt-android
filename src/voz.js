@@ -7,6 +7,7 @@ import { TextToSpeech } from '@capacitor-community/text-to-speech';
 import { nativo } from './motor.js';
 import { cfg } from './estado.js';
 import * as supertonic from './supertonic.js';
+import { Nativo } from './nativo.js';
 
 /* ------------------------------ ditado ------------------------------ */
 
@@ -54,6 +55,38 @@ export async function ouvir({ aoParcial, aoFim, aoErro }) {
     if (!/match|speech/i.test(String(e?.message))) aoErro?.(e);
     fim();
   }
+}
+
+/**
+ * Uma frase do modo voz pelo ditado nativo (espera pausas, emenda quando a pessoa continua).
+ * aoPronto(): o microfone abriu de verdade (hora do bip). → { texto, motivo, falou, diag }
+ */
+let fraseAtual = null;
+export async function ouvirFrase({ aoPronto, aoParcial, silencioMs = 1800, continuarMs = 1400, maxMs = 30000 } = {}) {
+  if (!nativo) throw new Error('O ditado funciona no app instalado no celular.');
+  if (!(await pedirMicrofone())) throw new Error('Permissão do microfone negada.');
+  await pararFrase();
+  return new Promise((resolve, reject) => {
+    const ouvintes = [];
+    const soltar = () => ouvintes.forEach((h) => h.then((x) => x.remove()).catch(() => {}));
+    const fim = (d) => { if (fraseAtual !== eu) return; fraseAtual = null; ouvindo = false; soltar(); resolve(d); };
+    const eu = { fim };
+    fraseAtual = eu;
+    ouvintes.push(Nativo.addListener('ditadoPronto', () => { if (fraseAtual === eu) aoPronto?.(); }));
+    ouvintes.push(Nativo.addListener('ditadoParcial', (d) => { if (fraseAtual === eu && d?.texto) aoParcial?.(d.texto); }));
+    ouvintes.push(Nativo.addListener('ditadoFim', (d) => fim({ texto: d?.texto || '', motivo: d?.motivo || '', falou: !!d?.falou, diag: d?.diag || [] })));
+    ouvindo = true;
+    Nativo.ditadoIniciar({ silencioMs, continuarMs, maxMs }).catch((e) => { fraseAtual = null; ouvindo = false; soltar(); reject(e); });
+  });
+}
+
+/** Encerra a frase em andamento (entrega o que já ouviu). */
+export async function pararFrase(motivo = 'parado') {
+  if (!fraseAtual) return;
+  const f = fraseAtual;
+  await Nativo.ditadoParar({ motivo }).catch(() => {});
+  // se o nativo não responder, não deixa a promessa pendurada
+  setTimeout(() => f.fim({ texto: '', motivo, falou: false, diag: [] }), 1500);
 }
 
 /** Pede a permissão do microfone (a mesma do ditado). */

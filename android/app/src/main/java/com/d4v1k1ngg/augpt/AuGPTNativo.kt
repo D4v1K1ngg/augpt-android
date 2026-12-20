@@ -318,6 +318,29 @@ class AuGPTNativo : Plugin() {
     @PluginMethod
     fun vadParar(call: PluginCall) { vadPararInterno(); call.resolve() }
 
+    /* ------------------------------ ditado do modo voz (eventos ditadoPronto / ditadoParcial / ditadoFim) ------------------------------ */
+
+    private val ditado by lazy {
+        Ditado(context) { evento, dados ->
+            val o = JSObject()
+            dados.keys().forEach { k -> o.put(k, dados.get(k)) }
+            notifyListeners(evento, o)
+        }
+    }
+
+    /** { silencioMs = 1800, continuarMs = 1400, maxMs = 30000 } */
+    @PluginMethod
+    fun ditadoIniciar(call: PluginCall) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            return call.reject("Permissão do microfone negada.")
+        if (!android.speech.SpeechRecognizer.isRecognitionAvailable(context)) return call.reject("Reconhecimento de voz indisponível. Instale/ative o app Google.")
+        ditado.iniciar(call.getInt("silencioMs", 1800)!!, call.getInt("continuarMs", 1400)!!, call.getInt("maxMs", 30000)!!)
+        call.resolve()
+    }
+
+    @PluginMethod
+    fun ditadoParar(call: PluginCall) { ditado.parar(call.getString("motivo") ?: "parado"); call.resolve() }
+
     /* ------------------------------ downloads próprios (velocidade, pausar, continuar) ------------------------------ */
 
     @PluginMethod

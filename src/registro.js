@@ -17,8 +17,46 @@ const corta = (t, n) => { const s = String(t ?? ''); return s.length > n ? `${s.
 let atual = null; // a execução em andamento (uma por vez: o chat só envia uma mensagem de cada vez)
 export const emAndamento = () => atual;
 
+/* ---- diagnóstico de voz: cada frase ouvida no modo voz (mesmo as que não viraram pergunta) ---- */
+const CHAVE_VOZ = 'augpt.registro.voz';
+const MAX_VOZ = 150;
+let vozPendente = []; // frases desde a última execução (entram nela)
+export function voz(evento) {
+  const e = { em: new Date().toISOString(), ...evento };
+  vozPendente.push(e);
+  if (vozPendente.length > 10) vozPendente.shift();
+  try {
+    const l = JSON.parse(localStorage.getItem(CHAVE_VOZ) || '[]');
+    l.push(e);
+    localStorage.setItem(CHAVE_VOZ, JSON.stringify(l.slice(-MAX_VOZ)));
+  } catch { /* cheio ou indisponível: o diagnóstico é opcional */ }
+}
+export function historicoVoz() {
+  try { return JSON.parse(localStorage.getItem(CHAVE_VOZ) || '[]'); } catch { return []; }
+}
+
+/* ---- avisos e erros do console durante a execução (o que antes só aparecia no logcat) ---- */
+let consoleLigado = false;
+function ouvirConsole() {
+  if (consoleLigado || typeof console === 'undefined') return;
+  consoleLigado = true;
+  for (const nivel of ['warn', 'error']) {
+    const orig = console[nivel].bind(console);
+    console[nivel] = (...a) => {
+      orig(...a);
+      if (!atual) return;
+      const txt = a.map((x) => (x instanceof Error ? `${x.message}\n${(x.stack || '').split('\n').slice(0, 4).join('\n')}` : typeof x === 'object' ? (() => { try { return JSON.stringify(x); } catch { return String(x); } })() : String(x))).join(' ');
+      if (atual.avisos.length < 40) atual.avisos.push({ ms: Math.round(performance.now() - atual._t0), nivel, texto: corta(txt, 1500) });
+    };
+  }
+  addEventListener?.('unhandledrejection', (ev) => {
+    if (atual && atual.avisos.length < 40) atual.avisos.push({ ms: Math.round(performance.now() - atual._t0), nivel: 'erro solto', texto: corta(String(ev.reason?.stack || ev.reason?.message || ev.reason), 1500) });
+  });
+}
+
 /** Começa o registro de uma mensagem. */
-export function comecar({ conversa, pedido, anexos = [], modelo, ajustes = {}, aparelho = {} }) {
+export function comecar({ conversa, pedido, anexos = [], modelo, ajustes = {}, aparelho = {}, contexto = {} }) {
+  ouvirConsole();
   atual = {
     id: `x${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
     em: new Date().toISOString(),
@@ -29,6 +67,9 @@ export function comecar({ conversa, pedido, anexos = [], modelo, ajustes = {}, a
     anexos: anexos.map((a) => ({ tipo: a.tipo, nome: a.nome, ...(a.duracao ? { segundos: Math.round(a.duracao) } : {}), ...(a.letras ? { letras: a.letras } : {}) })),
     modelo,
     ajustes,
+    contexto, // de onde veio (voz, origem, bloqueado), histórico da conversa, estado do aparelho no começo
+    voz: vozPendente.length ? vozPendente : undefined,
+    avisos: [],
     resultado: 'em andamento',
     erro: null,
     duracaoMs: 0,
@@ -39,6 +80,7 @@ export function comecar({ conversa, pedido, anexos = [], modelo, ajustes = {}, a
     resposta: '',
     fontes: [],
   };
+  vozPendente = [];
   return atual;
 }
 
@@ -92,7 +134,9 @@ export function chamada({ mensagens, opcoes = {}, resultado, duracaoMs, erro }) 
     velocidade: { leitura: r.leitura ? Math.round(r.leitura) : null, geracao: r.porSegundo ? Math.round(r.porSegundo * 10) / 10 : null, primeiroTokenS: r.primeiroToken ? Math.round(r.primeiroToken * 100) / 100 : null },
     ajustes: { temperatura: opcoes.temperatura, maxTokens: opcoes.maxTokens, pensar: !!opcoes.pensar, imagens: opcoes.imagens?.length || 0, audios: opcoes.audios?.length || 0 },
     historico: mensagens.filter((m) => m.role !== 'system').length - 1,
-    sistema: corta(sistema, 6000),
+    // o que foi junto da pergunta (histórico), em tamanho e começo de cada mensagem
+    mensagens: mensagens.filter((m) => m.role !== 'system').slice(0, -1).map((m) => `${m.role}: ${corta(m.content, 160)}`),
+    sistema: corta(sistema, 12000),
     entrada: corta(ultima, 2000),
     saida: corta(r.texto, 6000),
     pensamento: r.pensamento ? corta(r.pensamento, 6000) : undefined,
@@ -102,7 +146,7 @@ export function chamada({ mensagens, opcoes = {}, resultado, duracaoMs, erro }) 
 }
 
 /** Fecha e salva. */
-export async function terminar({ resultado = 'concluido', resposta = '', fontes = [], erro = null, uso = null, info = '' } = {}) {
+export async function terminar({ resultado = 'concluido', resposta = '', fontes = [], erro = null, uso = null, info = '', rota = '', fim = null } = {}) {
   if (!atual) return null;
   const x = atual;
   atual = null;
@@ -113,6 +157,9 @@ export async function terminar({ resultado = 'concluido', resposta = '', fontes 
   Object.assign(x, {
     resultado,
     erro: erro ? String(erro.message || erro) : null,
+    erroPilha: erro?.stack ? String(erro.stack).split('\n').slice(0, 8).join('\n') : undefined,
+    rota: rota || undefined,
+    aparelhoNoFim: fim || undefined,
     duracaoMs: Math.round(total),
     resposta: corta(resposta, 20000),
     fontes: (fontes || []).map((f) => ({ titulo: f.titulo, site: f.site, url: f.url || undefined })),
@@ -182,6 +229,18 @@ export function emMarkdown(x) {
   l.push(`- **Ajustes:** ${Object.entries(x.ajustes || {}).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}`);
   l.push(`- **Resultado:** ${x.resultado}${x.erro ? ` — ${x.erro}` : ''} · **Total:** ${seg(x.duracaoMs)} (modelo: ${seg(x.tempoModeloMs || 0)}) · **Tokens:** ${x.tokens.entrada} lidos, ${x.tokens.saida} gerados`);
   if (x.memoria) l.push(`- **Memória:** ${x.memoria.tokens} tokens · lembrou ${x.memoria.lembrouMensagens} mensagens${x.memoria.cortou ? ' · cortou histórico' : ''}`);
+  if (x.rota) l.push(`- **Rota:** ${x.rota}`);
+  if (x.contexto && Object.keys(x.contexto).length) l.push(`- **Contexto:** ${Object.entries(x.contexto).map(([k, v]) => `${k}=${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}`);
+  if (x.aparelhoNoFim) l.push(`- **Aparelho no fim:** ${JSON.stringify(x.aparelhoNoFim)}`);
+  if (x.erroPilha) l.push('', '```', x.erroPilha, '```');
+  if (x.voz?.length) {
+    l.push('', '## Voz (o que o microfone ouviu antes deste pedido)');
+    for (const v of x.voz) l.push(`- ${v.origem} · ouviu “${v.ouviu || ''}” → usado “${v.usado || ''}” · ${v.motivo} · ${seg(v.duracaoMs || 0)}${v.diag?.length ? ` · \`${corta(v.diag.map((d) => `${d.ms}:${d.e}${d.d != null ? `(${typeof d.d === 'object' ? JSON.stringify(d.d) : d.d})` : ''}`).join(' '), 900)}\`` : ''}`);
+  }
+  if (x.avisos?.length) {
+    l.push('', '## Avisos e erros do app');
+    for (const a of x.avisos) l.push(`- ${seg(a.ms)} · ${a.nivel}: ${a.texto.replace(/\n/g, ' ⏎ ')}`);
+  }
   l.push('', '## Etapas');
   for (const e of x.etapas) l.push(`- ${seg(e.emMs)} · **${e.nome}** (${seg(e.duracaoMs || 0)})${e.dados ? ` — \`${corta(JSON.stringify(e.dados), 400)}\`` : ''}`);
   l.push('', '## Chamadas ao modelo');
@@ -189,6 +248,7 @@ export function emMarkdown(x) {
     l.push(`### ${i + 1}. ${c.para} (etapa ${c.etapa}) · ${seg(c.duracaoMs)}`);
     l.push(`tokens: ${c.tokens.entrada ?? '?'} lidos / ${c.tokens.saida ?? '?'} gerados · leitura ${c.velocidade.leitura ?? '?'} tok/s · geração ${c.velocidade.geracao ?? '?'} tok/s · 1º token ${c.velocidade.primeiroTokenS ?? '?'} s · temp ${c.ajustes.temperatura} · pensar ${c.ajustes.pensar}${c.ajustes.imagens ? ` · ${c.ajustes.imagens} imagem(ns)` : ''}${c.ajustes.audios ? ` · ${c.ajustes.audios} áudio(s)` : ''}${c.erro ? ` · ERRO: ${c.erro}` : ''}`);
     l.push('<details><summary>sistema</summary>', '', '```', c.sistema, '```', '</details>', '');
+    if (c.mensagens?.length) l.push('<details><summary>histórico enviado</summary>', '', ...c.mensagens.map((m) => `- ${m}`), '</details>', '');
     l.push(`**Entrada:** ${c.entrada}`, '');
     if (c.pensamento) l.push('<details><summary>raciocínio</summary>', '', c.pensamento, '</details>', '');
     l.push('**Saída:**', '', '```', c.saida, '```', '');

@@ -370,6 +370,54 @@ class AuGPTSistema : Plugin() {
         }
     }
 
+    /** Salva um texto na pasta Downloads/AuGPT do celular. { nome, conteudo, mime } → { caminho, uri } */
+    @PluginMethod
+    fun salvarDownload(call: PluginCall) {
+        val nome = (call.getString("nome") ?: "augpt.txt").replace(Regex("[^A-Za-z0-9 ._-]"), "_")
+        val conteudo = call.getString("conteudo") ?: return call.reject("sem conteúdo")
+        val mime = call.getString("mime") ?: "text/plain"
+        Thread {
+            try {
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val cr = context.contentResolver
+                    val valores = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, nome)
+                        put(android.provider.MediaStore.Downloads.MIME_TYPE, mime)
+                        put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/AuGPT")
+                        put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val uri = cr.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores) ?: throw RuntimeException("O Android não criou o arquivo")
+                    cr.openOutputStream(uri)?.use { it.write(conteudo.toByteArray()) } ?: throw RuntimeException("Não abriu o arquivo")
+                    valores.clear(); valores.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                    cr.update(uri, valores, null, null)
+                    lastDownload = uri to mime
+                    call.resolve(JSObject().put("caminho", "Downloads/AuGPT/$nome").put("uri", uri.toString()))
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "AuGPT").apply { mkdirs() }
+                    File(dir, nome).writeText(conteudo)
+                    call.resolve(JSObject().put("caminho", "Downloads/AuGPT/$nome"))
+                }
+            } catch (t: Throwable) {
+                call.reject("Não salvou: ${t.message ?: t}")
+            }
+        }.start()
+    }
+
+    private var lastDownload: Pair<Uri, String>? = null
+
+    /** Abre o último arquivo salvo em Downloads (no app de arquivos/leitor). */
+    @PluginMethod
+    fun abrirDownload(call: PluginCall) {
+        val (uri, mime) = lastDownload ?: return call.reject("Nada salvo ainda")
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
+            call.resolve()
+        } catch (_: Throwable) {
+            try { activity.startActivity(Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); call.resolve() } catch (t: Throwable) { call.reject(t.message ?: "") }
+        }
+    }
+
     private fun nomeDe(u: Uri): String? = try {
         context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
     } catch (_: Throwable) { null }

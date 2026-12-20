@@ -488,7 +488,9 @@ const FALADA = `A pessoa está conversando por VOZ: a sua resposta vai ser lida 
 - Responda como numa conversa falada: de 1 a 3 frases curtas e diretas, a resposta logo na primeira frase.
 - Nada de listas, tópicos, títulos, tabelas, negrito, emojis, links ou "[1]". Se precisar enumerar, fale corrido ("primeiro…, depois…").
 - Números, horários e valores como se fala ("três e meia da tarde", "cerca de duzentos reais"). Sem siglas difíceis de pronunciar.
-- Se o assunto pede mais detalhe, dê o essencial e termine com uma pergunta curta, por exemplo "Quer que eu detalhe?".`;
+- Se o assunto pede mais detalhe, dê o essencial e termine com uma pergunta curta, por exemplo "Quer que eu detalhe?".
+- O texto veio de um ditado e pode ter palavras trocadas ou faltando: entenda pelo sentido mais provável. Se não der para entender, pergunte numa frase curta o que a pessoa quis dizer, sem inventar.
+- A pessoa pode te chamar de "Jarvis" (é a palavra que acorda você): é com você mesmo, o AuGPT. Não comente o nome.`;
 
 export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false, bloqueado = false } = {}, ui) {
   const prof = { ...(PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal) };

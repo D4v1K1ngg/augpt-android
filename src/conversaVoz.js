@@ -105,3 +105,10 @@ export function pedidoPessoal(fala) {
   return acoes.provavel(fala) || /\b(minhas?|meus?|nota|notas|lembrete|lembretes|agenda|compromisso|mensage\w*|whatsapp|conversa\w*|memoria|foto\w*|galeria|notifica\w*|contato\w*|ligar|liga para|manda|envia)\b/.test(t);
 }
 
+
+/** Tira o "Hey Jarvis" que o ditado às vezes pega no começo ("ei jarvis", "rei jarvis", "hey, jarvis,"…). */
+export function semPalavraDeAtivacao(t) {
+  return String(t || '')
+    .replace(/^\s*((hey|hei|ei|rei|e[iy]?|oi|ok|o)[\s,]+)?(jarvis|j[aá]rvis|jarves|jarbas|djarvis)\b[\s,.!?:-]*/i, '')
+    .trim();
+}

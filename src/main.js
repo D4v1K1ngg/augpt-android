@@ -6,7 +6,7 @@ import { App } from '@capacitor/app';
 import { $, cfg, salvarCfg, estado, modeloAtual, acharModelo, aviso, ICONES, ouvir as ouvirEvento, avisar, registrarVelocidade, geracaoDe } from './estado.js';
 import * as motor from './motor.js';
 import { responder, PROFUNDIDADE, resumirConversa, tokensDe, transcrever } from './agente.js';
-import { ouvir, pararDeOuvir, estaOuvindo, falar, calar, pedirMicrofone } from './voz.js';
+import { ouvir, pararDeOuvir, estaOuvindo, falar, calar, pedirMicrofone, ouvirFrase, pararFrase } from './voz.js';
 import { md, esc } from './md.js';
 import { usarSearxng, testarSearxng } from './pesquisa.js';
 import * as sx from './searxng.js';
@@ -35,7 +35,7 @@ import { abrirTradutor, configurarTradutor } from './ui/tradutor.js';
 import { abrirGaleria, resultadosGaleria, videoAbertoAgora, fecharVideo } from './ui/galeria.js';
 import * as emb2 from './emb2.js';
 import { faltando as faltandoEtapa } from './etapas.js';
-import { criarFalaContinua, som, entenderResposta, ORDINAIS, pedidoPessoal } from './conversaVoz.js';
+import { criarFalaContinua, som, entenderResposta, ORDINAIS, pedidoPessoal, semPalavraDeAtivacao } from './conversaVoz.js';
 import * as memoria from './memoria.js';
 import * as ferramentas from './ferramentas.js';
 import { aparelho as infoAparelho } from './aparelho.js';
@@ -1070,6 +1070,13 @@ async function enviar(texto) {
     conversa: atual, pedido: texto, anexos: anexosMsg, modelo: (mFotos || mAudio || modeloAtual())?.nome || cfg.modelo,
     ajustes: { modo: cfg.modo, profundidade: cfg.profundidade, think: !!cfg.pensar, contexto: cfg.contexto, mtp: cfg.mtp, gpu: cfg.gpu, biblioteca: !!cfg.bibliotecaLigada, geracao: geracaoDe(modeloAtual()) },
     aparelho: await infoAparelho().catch(() => ({})),
+    contexto: {
+      voz: modoVoz.ativo ? (modoVoz.origem || 'botao') : undefined,
+      bloqueado: modoVoz.ativo && modoVoz.bloqueio ? true : undefined,
+      mensagensNaConversa: atual.mensagens.length,
+      leve: !!modeloAtual()?.leve || undefined,
+      ...(await estadoDoAparelho()),
+    },
   });
   let fimRegistro = { resultado: 'erro' };
   try {
@@ -1078,6 +1085,7 @@ async function enviar(texto) {
     if (!mFotos && mAudio && mAudio.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mAudio.nome, audio: true });
     await garantirModelo(mFotos || mAudio);
     if (registro.emAndamento()) registro.emAndamento().modelo = `${acharModelo(cfg.modelo)?.nome || cfg.modelo} · ${motor.backendCarregado?.() || ''}`;
+    if (registro.emAndamento()) registro.emAndamento().contexto.motor = { backend: motor.backendCarregado?.(), visao: motor.visaoCarregada?.(), audio: motor.audioCarregado?.(), mtp: motor.mtpCarregado?.(), ctxMax: modeloAtual()?.ctxMax };
     if (audiosPend.length && motor.nativo && !motor.audioCarregado()) await garantirAudio(modeloAtual());
     atual.modelo = cfg.modelo;
     const imagens = [];
@@ -1153,7 +1161,7 @@ async function enviar(texto) {
     if (!modoVoz.ativo && (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando))) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
     segundoPlano.pronta(atual.titulo !== 'Nova conversa' ? atual.titulo : texto, final);
     respostaDoEnvio = final;
-    fimRegistro = { resultado: r.parado ? 'parado' : 'concluido', resposta: final, fontes: r.fontes, uso: r.uso, info };
+    fimRegistro = { resultado: r.parado ? 'parado' : 'concluido', resposta: final, fontes: r.fontes, uso: r.uso, info, rota: r.rota || (r.tipo ? r.tipo : '') };
   } catch (e) {
     fimRegistro = { resultado: 'erro', erro: e, resposta: parcial };
     if (!/interromp|parad|cancel/i.test(e?.message || '')) pipo.errou(); else pipo.sentir('neutro');
@@ -1167,7 +1175,7 @@ async function enviar(texto) {
     atualizarTopo();
     atualizarMemoria(ultimoCorte);
     segundoPlano.parar();
-    registro.terminar(fimRegistro);
+    estadoDoAparelho().then((fim) => registro.terminar({ ...fimRegistro, fim }));
   }
   const r = respostaDoEnvio;
   respostaDoEnvio = '';
@@ -1338,13 +1346,21 @@ async function ditarComGemma({ autoParar = false, noModoVoz = false } = {}) {
 /* ------------------------------ modo conversa por voz ------------------------------ */
 
 
+/** RAM livre, bateria e temperatura (o celular quente fica mais lento: aparece no relatório). */
+async function estadoDoAparelho() {
+  try {
+    const e = await ferramentas.estado();
+    return { ramLivreGB: e.ramLivre ? Math.round((e.ramLivre / 1e9) * 10) / 10 : undefined, bateria: e.bateria, carregando: e.carregando || undefined, temperatura: e.temperatura, economia: e.economia || undefined };
+  } catch { return {}; }
+}
+
 const modoVoz = {
   ativo: false,
   pausado: false,
   estado(t, texto = '') {
     $('vozEstado').textContent = t;
     $('vozTexto').textContent = texto;
-    $('modoVoz').dataset.estado = { 'Ouvindo…': 'ouvindo', 'Pensando…': 'pensando', 'Falando…': 'falando' }[t] || '';
+    $('modoVoz').dataset.estado = { 'Ouvindo…': 'ouvindo', 'Abrindo o microfone…': 'ouvindo', 'Pensando…': 'pensando', 'Falando…': 'falando' }[t] || '';
   },
   async abrir({ bloqueio = false, origem = '' } = {}) {
     if (!motor.nativo) return aviso('O modo voz funciona no app instalado.');
@@ -1388,34 +1404,21 @@ const modoVoz = {
       this.semGemma = true;
       aviso('Áudio do Gemma indisponível agora: usando o ditado do Android no modo voz.', 5000);
     }
-    // o reconhecedor do Android às vezes fica "preso" logo depois da fala do AuGPT:
-    // solta o anterior, espera o áudio liberar e usa um vigia que reinicia se nada chegar
     if (estaOuvindo()) await pararDeOuvir();
-    await new Promise((r) => setTimeout(r, 400));
     if (!this.ativo) return '';
-    return new Promise((resolve) => {
-      let ultimo = '';
-      let pronto = false;
-      let vigia = 0;
-      const acabar = (t) => {
-        if (pronto) return;
-        pronto = true;
-        clearTimeout(vigia);
-        this.pararEscuta = null;
-        resolve(t || ultimo);
-      };
-      const armar = (ms) => {
-        clearTimeout(vigia);
-        vigia = setTimeout(() => { pararDeOuvir(); acabar(ultimo); }, ms);
-      };
-      this.pararEscuta = () => { pararDeOuvir(); acabar(''); };
-      armar(9000); // ninguém falou: recomeça
-      ouvir({
-        aoParcial: (t) => { ultimo = t; $('vozTexto').textContent = t; armar(4000); },
-        aoFim: (t) => acabar(t),
-        aoErro: () => acabar(''),
-      }).catch(() => acabar(''));
-    });
+    // ditado nativo: espera pausas, emenda quando a pessoa continua e só bipa quando o microfone abriu
+    const t0 = Date.now();
+    let pronto = false;
+    this.pararEscuta = () => pararFrase('tocou');
+    const r = await ouvirFrase({
+      aoPronto: () => { pronto = true; this.estado('Ouvindo…', this.dicaOuvindo || ''); if (!this.interrompido) som('ouvindo'); },
+      aoParcial: (t) => { $('vozTexto').textContent = t; },
+      silencioMs: cfg.vozSilencioMs || 1800,
+    }).catch((e) => ({ texto: '', motivo: `erro: ${e.message || e}`, diag: [] }));
+    this.pararEscuta = null;
+    const limpo = semPalavraDeAtivacao(r.texto);
+    registro.voz({ origem: this.origem || 'botao', ouviu: r.texto, usado: limpo, motivo: r.motivo, falou: r.falou, prontoEmMs: pronto ? undefined : null, duracaoMs: Date.now() - t0, diag: r.diag });
+    return limpo;
   },
   /**
    * Interromper falando: enquanto o AuGPT fala, o microfone (com cancelamento de eco) fica atento.
@@ -1469,8 +1472,10 @@ const modoVoz = {
       const ja = await Promise.race([toque, new Promise((r) => setTimeout(() => r(null), 0))]);
       if (ja !== null) { decisao = ja; break; }
       calar();
-      this.estado('Ouvindo…', escolhas.length ? 'Diga “o primeiro”, “o segundo”… ou “cancelar”' : 'Diga “sim” ou “não”');
+      this.dicaOuvindo = escolhas.length ? 'Diga “o primeiro”, “o segundo”… ou “cancelar”' : 'Diga “sim” ou “não”';
+      this.estado('Abrindo o microfone…', this.dicaOuvindo);
       const fala = await Promise.race([this.ouvirUma(), toque.then((v) => `__${v}`)]);
+      this.dicaOuvindo = '';
       if (fala?.startsWith?.('__')) { decisao = fala.slice(2); break; }
       decisao = entenderResposta(fala || '', escolhas.length);
       if (decisao === null && fala) {
@@ -1503,8 +1508,7 @@ const modoVoz = {
     let vazios = 0;
     while (this.ativo) {
       if (this.pausado) { await new Promise((r) => setTimeout(r, 300)); continue; }
-      this.estado('Ouvindo…');
-      if (!this.interrompido) som('ouvindo');
+      this.estado('Abrindo o microfone…');
       const fala = (await this.ouvirUma()).trim();
       if (!this.ativo) break;
       if (!fala) {

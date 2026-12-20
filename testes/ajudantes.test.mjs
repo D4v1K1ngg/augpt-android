@@ -73,3 +73,12 @@ test('ajuda: acha a página do assistente do celular', () => {
   assert.equal(ajuda.secoesPara('como deixo o augpt como assistente padrão no botão lateral?')[0]?.tela, 'ajustes:assistente');
   assert.equal(ajuda.secoesPara('como ligo o hey jarvis?')[0]?.tela, 'ajustes:assistente');
 });
+
+test('voz: tira o “Hey Jarvis” do começo', async () => {
+  const { semPalavraDeAtivacao: f } = await import('../src/conversaVoz.js');
+  assert.equal(f('Hey Jarvis, que horas são?'), 'que horas são?');
+  assert.equal(f('ei jarvis qual a previsão do tempo'), 'qual a previsão do tempo');
+  assert.equal(f('Jarbas me lembra de beber água'), 'me lembra de beber água');
+  assert.equal(f('o que o Jarvis faz no filme?'), 'o que o Jarvis faz no filme?');
+  assert.equal(f(''), '');
+});

@@ -946,3 +946,9 @@ body.digitando .nav-inferior { display: none; }
 .inicio-lembrete b { display: block; font-size: var(--fs-m); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inicio-lembrete em { font-style: normal; font-size: var(--fs-s); color: var(--ouro-texto); flex: none; }
 [data-tema="claro"] .inicio h1 span { background: linear-gradient(90deg, #6e4708, var(--ouro-texto)); -webkit-background-clip: text; background-clip: text; }
+
+/* Execuções: compartilhar fica recolhido, baixar é o principal */
+.mais-exportar { margin: 6px 0 4px; }
+.mais-exportar > summary { cursor: pointer; color: var(--mudo); font-size: var(--fs-s); padding: 6px 0; list-style: none; }
+.mais-exportar > summary::before { content: '▸ '; }
+.mais-exportar[open] > summary::before { content: '▾ '; }

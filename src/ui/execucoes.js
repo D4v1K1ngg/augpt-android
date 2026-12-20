@@ -33,6 +33,24 @@ export async function exportar(nome, conteudo, mime = 'text/plain') {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
+/** Salva em Downloads/AuGPT (no navegador, baixa). */
+export async function baixar(nome, conteudo, mime = 'text/markdown') {
+  if (!nativo) return exportar(nome, conteudo, mime);
+  try {
+    const r = await Sistema.salvarDownload({ nome, conteudo, mime });
+    mostrarSalvo(r.caminho);
+  } catch (e) {
+    aviso(e.message || String(e), 5000);
+  }
+}
+
+function mostrarSalvo(caminho) {
+  const a = $('aviso');
+  aviso(`Salvo em ${caminho}`, 6000);
+  // toque no aviso: abre o arquivo
+  a.onclick = () => { a.onclick = null; Sistema.abrirDownload().catch(() => {}); };
+}
+
 const carimbo = () => new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
 
 async function pacote(lista, { comConversas = false } = {}) {
@@ -49,6 +67,7 @@ async function pacote(lista, { comConversas = false } = {}) {
     aparelho: `${a.fabricante || ''} ${a.modelo || ''} · ${a.soc || ''} · ${a.ramTotal ? (a.ramTotal / 1e9).toFixed(1) : '?'} GB · Android ${a.android || ''} · GPU ${a.gpu || '?'}`,
     resumo: resumoDe(execucoes),
     execucoes,
+    voz: registro.historicoVoz(),
   };
   if (comConversas) {
     p.conversas = [];
@@ -84,15 +103,23 @@ function markdownDe(p) {
     `Resumo: ${r.execucoes} execuções · ${r.erros} com erro · média ${r.tempoMedio} · ${r.chamadasPorExecucao} chamadas/execução · ${r.tokensLidos} tokens lidos · ${r.tokensGerados} gerados · geração média ${r.geracaoMediaTokS ?? '?'} tok/s`,
     '',
     ...p.execucoes.map((x) => `${registro.emMarkdown(x)}\n\n---\n`),
+    ...(p.voz?.length ? [
+      '# Diagnóstico de voz (últimas frases ouvidas no modo voz)',
+      '',
+      ...p.voz.slice(-60).map((v) => `- ${new Date(v.em).toLocaleString('pt-BR')} · ${v.origem} · ouviu “${v.ouviu || ''}” → “${v.usado || ''}” · ${v.motivo} · ${((v.duracaoMs || 0) / 1000).toFixed(1)} s${v.diag?.length ? ` · ${v.diag.map((d) => `${d.ms}:${d.e}${d.d != null ? `(${typeof d.d === 'object' ? JSON.stringify(d.d) : d.d})` : ''}`).join(' ')}` : ''}`),
+    ] : []),
   ].join('\n');
 }
 
-async function exportarLista(lista, nome, { comConversas = false, formato = 'json' } = {}) {
+async function exportarLista(lista, nome, { comConversas = false, formato = 'json', salvar = false } = {}) {
   if (!lista.length) return aviso('Nenhuma execução para exportar.');
   aviso('Preparando…');
   const p = await pacote(lista, { comConversas });
-  if (formato === 'md') await exportar(`${nome}.md`, markdownDe(p), 'text/markdown');
-  else await exportar(`${nome}.json`, JSON.stringify(p, null, 1), 'application/json');
+  const [arquivo, conteudo, mime] = formato === 'md'
+    ? [`${nome}.md`, markdownDe(p), 'text/markdown']
+    : [`${nome}.json`, JSON.stringify(p, null, 1), 'application/json'];
+  if (salvar) await baixar(arquivo, conteudo, mime);
+  else await exportar(arquivo, conteudo, mime);
 }
 
 /* ------------------------------ lista ------------------------------ */
@@ -108,16 +135,24 @@ export const paginaExecucoes = {
       porConversa.get(k).itens.push(v);
     }
     el.innerHTML = `
-      <p class="ajuda">Cada mensagem vira uma execução: etapas com tempo, cada chamada ao modelo (tokens, velocidade, raciocínio) e a resposta. Exporte e mande para análise.</p>
+      <p class="ajuda">Cada mensagem vira uma execução: etapas com tempo, cada chamada ao modelo (tokens, velocidade, raciocínio), o que o microfone ouviu no modo voz, avisos do app e a resposta. Baixe o relatório e mande para análise.</p>
       <div class="grade-botoes">
-        <button class="botao pequeno" id="exTudoJson" type="button">${ICONES.compartilhar} Tudo (JSON)</button>
-        <button class="botao pequeno secundario" id="exTudoMd" type="button">${ICONES.compartilhar} Tudo (relatório)</button>
-        <button class="botao pequeno secundario" id="exTudoConv" type="button">${ICONES.compartilhar} Tudo + conversas</button>
+        <button class="botao pequeno" id="exBaixarRecentes" type="button">${ICONES.baixar} Baixar relatório (últimas 20)</button>
+        <button class="botao pequeno secundario" id="exBaixarTudo" type="button">${ICONES.baixar} Baixar tudo</button>
+        <button class="botao pequeno secundario" id="exBaixarJson" type="button">${ICONES.baixar} Tudo em JSON</button>
       </div>
+      <details class="mais-exportar"><summary>Compartilhar em vez de baixar</summary>
+        <div class="grade-botoes">
+          <button class="botao pequeno secundario" id="exTudoMd" type="button">${ICONES.compartilhar} Relatório</button>
+          <button class="botao pequeno secundario" id="exTudoJson" type="button">${ICONES.compartilhar} JSON</button>
+          <button class="botao pequeno secundario" id="exTudoConv" type="button">${ICONES.compartilhar} Tudo + conversas</button>
+        </div>
+      </details>
+      <p class="sx-nota">Os arquivos baixados ficam em Downloads/AuGPT (app Meus Arquivos).</p>
       ${ix.length ? '' : '<p class="vazio">Nenhuma execução ainda. Mande uma mensagem no chat.</p>'}
       ${[...porConversa.entries()].map(([id, g]) => `
         <div class="grupo-exec">
-          <div class="grupo-exec-topo"><b>${esc(g.titulo)}</b><button class="botao pequeno secundario" data-exconv="${esc(id)}" type="button">Exportar</button></div>
+          <div class="grupo-exec-topo"><b>${esc(g.titulo)}</b><button class="botao pequeno secundario" data-exconv="${esc(id)}" type="button">${ICONES.baixar} Baixar</button></div>
           ${g.itens.map((v) => `
             <button class="item-exec" data-ex="${v.id}" type="button">
               <span class="ponto ${COR[v.resultado] || ''}"></span>
@@ -127,6 +162,9 @@ export const paginaExecucoes = {
         </div>`).join('')}
       ${ix.length ? '<button class="botao pequeno perigo" id="exApagar" type="button">Apagar execuções</button>' : ''}`;
     const nome = () => `augpt-execucoes-${carimbo()}`;
+    $('exBaixarRecentes').onclick = () => exportarLista(ix.slice(0, 20), `augpt-relatorio-${carimbo()}`, { formato: 'md', salvar: true });
+    $('exBaixarTudo').onclick = () => exportarLista(ix, `augpt-relatorio-completo-${carimbo()}`, { formato: 'md', salvar: true });
+    $('exBaixarJson').onclick = () => exportarLista(ix, nome(), { salvar: true });
     $('exTudoJson').onclick = () => exportarLista(ix, nome());
     $('exTudoMd').onclick = () => exportarLista(ix, nome(), { formato: 'md' });
     $('exTudoConv').onclick = () => exportarLista(ix, `augpt-tudo-${carimbo()}`, { comConversas: true });
@@ -141,7 +179,7 @@ export const paginaExecucoes = {
       const c = e.target.closest('[data-exconv]');
       if (c) {
         const g = porConversa.get(c.dataset.exconv);
-        exportarLista(g.itens, `augpt-conversa-${carimbo()}`, { formato: 'md' });
+        exportarLista(g.itens, `augpt-conversa-${carimbo()}`, { formato: 'md', salvar: true });
       }
     };
   },
@@ -169,10 +207,15 @@ function paginaDetalhe(id) {
           ${linha('Ajustes', `pesquisa ${x.ajustes.modo} · ${x.ajustes.profundidade} · think ${x.ajustes.think ? 'sim' : 'não'} · MTP ${x.ajustes.mtp}`)}
         </div>
         <div class="grade-botoes">
-          <button class="botao pequeno" id="exUmMd" type="button">${ICONES.compartilhar} Relatório</button>
+          <button class="botao pequeno" id="exUmBaixar" type="button">${ICONES.baixar} Baixar relatório</button>
+          <button class="botao pequeno secundario" id="exUmMd" type="button">${ICONES.compartilhar} Compartilhar</button>
           <button class="botao pequeno secundario" id="exUmJson" type="button">${ICONES.compartilhar} JSON</button>
           <button class="botao pequeno secundario" id="exCopiar" type="button">${ICONES.copiar} Copiar</button>
         </div>
+        ${x.rota ? `<div class="info-bloco">${linha('Rota', x.rota)}</div>` : ''}
+        ${x.voz?.length ? `<h3>O que o microfone ouviu</h3>${x.voz.map((v) => `<div class="chamada-exec"><small>${esc(v.origem)} · ${esc(v.motivo || '')} · ${seg(v.duracaoMs)}</small><p>“${esc(v.ouviu || '')}”${v.usado !== v.ouviu ? ` → “${esc(v.usado || '')}”` : ''}</p>${v.diag?.length ? `<details><summary>linha do tempo</summary><pre>${esc(v.diag.map((d) => `${d.ms} ms  ${d.e}${d.d != null ? `  ${typeof d.d === 'object' ? JSON.stringify(d.d) : d.d}` : ''}`).join('\n'))}</pre></details>` : ''}</div>`).join('')}` : ''}
+        ${x.avisos?.length ? `<h3>Avisos do app (${x.avisos.length})</h3><pre class="resposta-exec">${esc(x.avisos.map((a) => `${seg(a.ms)} ${a.nivel}: ${a.texto}`).join('\n\n'))}</pre>` : ''}
+        ${x.contexto && Object.keys(x.contexto).length ? `<details><summary>Contexto e aparelho</summary><pre>${esc(JSON.stringify({ ...x.contexto, noFim: x.aparelhoNoFim }, null, 1))}</pre></details>` : ''}
         <h3>Etapas</h3>
         <div class="etapas-exec">${x.etapas.map((e) => `
           <div class="etapa-exec">
@@ -194,6 +237,7 @@ function paginaDetalhe(id) {
         <pre class="resposta-exec">${esc(x.resposta || '(vazia)')}</pre>
         ${x.fontes?.length ? `<h3>Fontes</h3><ul class="fontes-exec">${x.fontes.map((f) => `<li>${esc(f.titulo || '')} <small>${esc(f.site || '')}</small></li>`).join('')}</ul>` : ''}`;
       const n = `augpt-execucao-${x.id}`;
+      $('exUmBaixar').onclick = () => exportarLista([{ id: x.id }], n, { formato: 'md', salvar: true });
       $('exUmMd').onclick = () => exportarLista([{ id: x.id }], n, { formato: 'md' });
       $('exUmJson').onclick = () => exportarLista([{ id: x.id }], n);
       $('exCopiar').onclick = async () => {
