@@ -19,6 +19,7 @@ export const ETAPAS = {
   bibliotecaNada: [],
   parte: ['i', 'n'],
   trocaVisao: ['nome'],
+  reforco: ['nome'],
   ouvir: ['nomes'],
   youtube: ['texto'],
   transcrever: ['i', 'n'],

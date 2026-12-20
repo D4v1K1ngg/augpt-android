@@ -952,3 +952,11 @@ body.digitando .nav-inferior { display: none; }
 .mais-exportar > summary { cursor: pointer; color: var(--mudo); font-size: var(--fs-s); padding: 6px 0; list-style: none; }
 .mais-exportar > summary::before { content: '▸ '; }
 .mais-exportar[open] > summary::before { content: '▾ '; }
+
+/* "Quer que eu me aprofunde?" no fim da resposta */
+.oferta { margin: 10px 0 2px; }
+.oferta p { margin: 0 0 8px; color: var(--ouro-texto); font-size: var(--fs-s); }
+.oferta-botoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.oferta-botoes .chip-sugestao { margin: 0; flex: 0 0 auto; }
+/* o max-width 86% do balão valia dentro da coluna (que já tem 86%): balões curtos quebravam ("si/m") */
+.msg.usuario .coluna-usuario .balao { max-width: 100%; }

@@ -35,7 +35,8 @@ import { abrirTradutor, configurarTradutor } from './ui/tradutor.js';
 import { abrirGaleria, resultadosGaleria, videoAbertoAgora, fecharVideo } from './ui/galeria.js';
 import * as emb2 from './emb2.js';
 import { faltando as faltandoEtapa } from './etapas.js';
-import { criarFalaContinua, som, entenderResposta, ORDINAIS, pedidoPessoal, semPalavraDeAtivacao } from './conversaVoz.js';
+import * as aprofundar from './aprofundar.js';
+import { criarFalaContinua, som, entenderResposta, ORDINAIS, pedidoPessoal, semPalavraDeAtivacao, comecoFalado } from './conversaVoz.js';
 import * as memoria from './memoria.js';
 import * as ferramentas from './ferramentas.js';
 import { aparelho as infoAparelho } from './aparelho.js';
@@ -679,6 +680,7 @@ function desenharResposta(m) {
   if (m.transcricao && m.transcricao !== m.content) el.append(blocoTranscricao(m.transcricao));
   if (m.acao) el.append(cartaoAcao(m));
   if (m.fontes?.length) el.append(cartoesFontes(m.fontes));
+  if (m.oferta && !m.oferta.usada && atual.mensagens.at(-1) === m) el.append(blocoOferta(m));
   el.append(barraAcoes(m));
   $('conversa').append(el);
   return el;
@@ -956,6 +958,7 @@ function criarCockpit(el) {
       }
       if (nome === 'bibliotecaNada') passo('bibliotecaNada', 'Nada sobre isso na Biblioteca — seguindo sem ela');
       if (nome === 'parte') passo('parte', `Lendo a parte ${dados.i} de ${dados.n}`);
+      if (nome === 'reforco') passo('reforco', `Usando o ${dados.nome} para ${dados.para || 'aprofundar'}`);
       if (nome === 'trocaVisao') passo('trocaVisao', dados.audio ? `Usando o ${dados.nome} para ouvir o áudio` : `Usando o ${dados.nome} para a foto (vê melhor)`);
       if (nome === 'ouvir') {
         const e = passo('ouvir', 'Ouvindo o áudio');
@@ -1006,10 +1009,67 @@ function criarCockpit(el) {
 
 let ultimoCorte = false;
 /** Envia a mensagem. Devolve o texto da resposta (o modo voz fala ele). */
-async function enviar(texto) {
+/* ------------------------------ "quer que eu me aprofunde?" ------------------------------ */
+
+/** A última resposta tem oferta ainda não respondida? */
+function ofertaAberta() {
+  const m = atual.mensagens.at(-1);
+  return m?.role === 'assistant' && m.oferta && !m.oferta.usada ? m : null;
+}
+
+/** Pergunta no fim da resposta + botões Aprofundar / Pesquisar mais / Resumir. */
+function blocoOferta(m) {
+  const d = document.createElement('div');
+  d.className = 'oferta';
+  d.innerHTML = `<p>${esc(aprofundar.TEXTO[m.oferta.tipo])}</p>
+    <div class="oferta-botoes">
+      <button class="chip-sugestao" data-o="aprofundar" type="button">Aprofundar</button>
+      <button class="chip-sugestao" data-o="pesquisar" type="button">Pesquisar mais</button>
+      <button class="chip-sugestao" data-o="resumir" type="button">Resumir</button>
+    </div>`;
+  d.onclick = (e) => {
+    const tipo = e.target.closest('[data-o]')?.dataset.o;
+    if (!tipo || estado.gerando) return;
+    m.oferta.usada = true;
+    d.remove();
+    enviar({ aprofundar: 'Aprofunde', pesquisar: 'Pesquise mais', resumir: 'Resuma' }[tipo], { extra: { tipo, original: m.oferta.pergunta } });
+  };
+  return d;
+}
+
+/** Resposta fixa sem passar pelo modelo ("Tudo bem." depois de um "não"). */
+async function respostaDireta(pergunta, texto) {
+  $('entrada').value = '';
+  ajustarAltura();
+  atual.mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: texto, info: 'resposta direta' });
+  desenharMensagens();
+  rolar(true);
+  await conv.salvar(atual).catch(() => {});
+  return texto;
+}
+
+/** Com um modelo leve em uso: o maior já baixado para aprofundar/pesquisar (null se não tiver). */
+async function modeloDeReforco() {
+  const baixados = new Set();
+  for (const x of todosModelos().filter((m) => !m.leve)) if ((await motor.baixado(x)) > 0) baixados.add(x.id);
+  return aprofundar.escolherReforco({ atual: modeloAtual(), catalogo: todosModelos(), baixados, escolha: cfg.modeloReforco || 'auto' });
+}
+
+async function enviar(texto, { extra = null } = {}) {
   ultimoCorte = false;
   texto = String(texto || '').trim();
   if ((!texto && !pendentes.length) || estado.gerando) return;
+  // resposta à oferta "quer que eu me aprofunde?" ("sim", "pesquisa", "não"…) ou toque nos botões
+  const ofertada = !pendentes.length ? ofertaAberta() : null;
+  if (!extra && ofertada) {
+    const r = aprofundar.respostaAOferta(texto);
+    if (r === 'nao') { ofertada.oferta.usada = true; document.querySelectorAll('#conversa .oferta').forEach((x) => x.remove()); return respostaDireta(texto, 'Tudo bem.'); }
+    if (r) extra = { tipo: r === 'sim' ? ofertada.oferta.tipo : r, original: ofertada.oferta.pergunta };
+  }
+  if (extra || ofertada) document.querySelectorAll('#conversa .oferta').forEach((x) => x.remove());
+  if (extra) { const o = ofertaAberta(); if (o) o.oferta.usada = true; extra = { ...extra, ...aprofundar.pedido(extra.tipo, extra.original) }; }
+  // por voz, aprofundar/pesquisar fala só o começo; o texto completo fica no chat
+  modoVoz.soOComeco = !!extra && extra.tipo !== 'resumir';
   // a frase é o gatilho de uma rotina ("bom dia")? roda a sequência
   const rot = !pendentes.length && !estado.emRotina ? rotinas.porFrase(texto) : null;
   if (rot) return rodarRotina(rot);
@@ -1026,6 +1086,8 @@ async function enviar(texto) {
     desenharAnexos();
     return aviso('Para ouvir áudios, baixe um Gemma 4 (E2B ou E4B) em Ajustes → Modelos.', 5000);
   }
+  // aprofundar/pesquisar com um modelo leve: usa o maior já baixado (modelo de reforço)
+  const mReforco = extra && extra.tipo !== 'resumir' ? await modeloDeReforco() : null;
   const anexosMsg = pendentes;
   pendentes = [];
   const novosDocs = anexosMsg.filter((a) => a.tipo === 'arquivo');
@@ -1067,7 +1129,7 @@ async function enviar(texto) {
   let quadro = 0;
   pipo.sentir('pensando');
   registro.comecar({
-    conversa: atual, pedido: texto, anexos: anexosMsg, modelo: (mFotos || mAudio || modeloAtual())?.nome || cfg.modelo,
+    conversa: atual, pedido: extra ? `${texto} → ${extra.tipo}: ${extra.pergunta}` : texto, anexos: anexosMsg, modelo: (mFotos || mAudio || mReforco || modeloAtual())?.nome || cfg.modelo,
     ajustes: { modo: cfg.modo, profundidade: cfg.profundidade, think: !!cfg.pensar, contexto: cfg.contexto, mtp: cfg.mtp, gpu: cfg.gpu, biblioteca: !!cfg.bibliotecaLigada, geracao: geracaoDe(modeloAtual()) },
     aparelho: await infoAparelho().catch(() => ({})),
     contexto: {
@@ -1075,6 +1137,7 @@ async function enviar(texto) {
       bloqueado: modoVoz.ativo && modoVoz.bloqueio ? true : undefined,
       mensagensNaConversa: atual.mensagens.length,
       leve: !!modeloAtual()?.leve || undefined,
+      aprofundar: extra?.tipo, reforco: mReforco?.nome,
       ...(await estadoDoAparelho()),
     },
   });
@@ -1083,7 +1146,8 @@ async function enviar(texto) {
     registro.etapa('carregar modelo');
     if (mFotos && mFotos.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mFotos.nome });
     if (!mFotos && mAudio && mAudio.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mAudio.nome, audio: true });
-    await garantirModelo(mFotos || mAudio);
+    if (!mFotos && !mAudio && mReforco) cockpit.etapa('reforco', { nome: mReforco.nome, para: extra.tipo === 'pesquisar' ? 'pesquisar mais' : 'aprofundar' });
+    await garantirModelo(mFotos || mAudio || mReforco);
     if (registro.emAndamento()) registro.emAndamento().modelo = `${acharModelo(cfg.modelo)?.nome || cfg.modelo} · ${motor.backendCarregado?.() || ''}`;
     if (registro.emAndamento()) registro.emAndamento().contexto.motor = { backend: motor.backendCarregado?.(), visao: motor.visaoCarregada?.(), audio: motor.audioCarregado?.(), mtp: motor.mtpCarregado?.(), ctxMax: modeloAtual()?.ctxMax };
     if (audiosPend.length && motor.nativo && !motor.audioCarregado()) await garantirAudio(modeloAtual());
@@ -1101,16 +1165,20 @@ async function enviar(texto) {
     let inicioPensa = 0;
     // vídeo: diz ao modelo que as imagens são quadros e o áudio é a trilha do vídeo
     const vid = audiosPend.find((a) => a.video) || (imagensPend.some((a) => a.video) ? { video: { nome: imagensPend.find((a) => a.video).video } } : null);
-    const perguntaModelo = vid
+    const mUsado = mFotos || mAudio || mReforco || modeloAtual();
+    const perguntaModelo = extra ? extra.pergunta : vid
       ? `${texto || 'O que acontece neste vídeo?'}\n\n(Anexei o vídeo “${vid.video.nome}”${vid.video.duracao ? `, ${Math.round(vid.video.duracao)} s` : ''}: as imagens são quadros do vídeo em ordem, em grades 2x2 com o tempo no canto de cada quadro${audiosPend.some((a) => a.video) ? '; o áudio é a trilha do vídeo' : ''}.)`
       : texto;
     const r = await responder(perguntaModelo, atual.mensagens, {
       // modelos leves leem pouco de cada vez: pesquisa curta (3 páginas, sem a 2ª rodada)
-      modo: cfg.modo, profundidade: modeloAtual()?.leve && cfg.profundidade !== 'rapida' ? 'rapida' : cfg.profundidade, contexto: Math.min(cfg.contexto, modeloAtual()?.ctxMax || cfg.contexto), resumo: atual.resumo || '', imagens, documentos,
-      pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
+      modo: cfg.modo, profundidade: mUsado?.leve && cfg.profundidade !== 'rapida' ? 'rapida' : cfg.profundidade, contexto: Math.min(cfg.contexto, mUsado?.ctxMax || cfg.contexto), resumo: atual.resumo || '', imagens, documentos,
+      pensar: !!cfg.pensar, geracao: geracaoDe(mUsado), celular: cfg.acoesCelular !== false && !extra,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
-      conversaId: atual.id, voz: modoVoz.ativo, bloqueado: modoVoz.ativo && modoVoz.bloqueio, leve: !!modeloAtual()?.leve,
+      conversaId: atual.id, voz: modoVoz.ativo, bloqueado: modoVoz.ativo && modoVoz.bloqueio, leve: !!mUsado?.leve,
+      ...(extra ? extra.opcoes : {}),
+      // aprofundar por voz: fala o começo e o resto fica escrito no chat
+      ...(extra && extra.tipo !== 'resumir' ? { voz: false } : {}),
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); pipo.etapa(n); },
       pensamento: (t) => {
@@ -1126,7 +1194,7 @@ async function enviar(texto) {
       },
       texto: (t) => {
         parcial = t;
-        if (modoVoz.ativo) modoVoz.fala?.alimentar(t); // fala enquanto escreve
+        if (modoVoz.ativo && !modoVoz.soOComeco) modoVoz.fala?.alimentar(t); // fala enquanto escreve
         if (!quadro) quadro = requestAnimationFrame(() => { quadro = 0; caixa.innerHTML = md(parcial); rolar(); });
       },
     });
@@ -1136,9 +1204,10 @@ async function enviar(texto) {
     registrarVelocidade(motor.modeloCarregado(), r.porSegundo);
     ultimoCorte = !!r.uso?.cortou;
     const final = r.texto?.trim() || parcial.trim() || '(sem resposta)';
-    const nomeModelo = (mFotos || mAudio || modeloAtual())?.nome || '';
+    const nomeModelo = mUsado?.nome || '';
     const info = `${nomeModelo}${r.porSegundo ? ` · ${r.porSegundo.toFixed(1)} tok/s` : ''} · ${seg.toFixed(0)} s${r.uso?.tokens ? ` · memória ${Math.min(99, Math.round((r.uso.tokens / Math.min(cfg.contexto, modeloAtual()?.ctxMax || cfg.contexto)) * 100))}%` : ''}`;
-    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(r.imagensWeb?.length ? { imagensWeb: r.imagensWeb } : {}), ...(r.atalhos?.length ? { atalhos: r.atalhos } : {}), ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
+    const tipoOferta = aprofundar.decidirOferta({ pergunta: texto, resposta: final, r, leve: !!modeloAtual()?.leve, quando: cfg.oferecerAprofundar || 'leves', jaAprofundou: !!extra && extra.tipo !== 'resumir' });
+    const resposta = { role: 'assistant', content: final, fontes: r.fontes, info, ...(tipoOferta ? { oferta: { tipo: tipoOferta, pergunta: extra?.original || texto } } : {}), ...(r.imagensWeb?.length ? { imagensWeb: r.imagensWeb } : {}), ...(r.atalhos?.length ? { atalhos: r.atalhos } : {}), ...(r.pensamento ? { pensamento: r.pensamento } : {}), ...(r.identificacao ? { identificacao: r.identificacao } : {}), ...(r.acao ? { acao: r.acao } : {}), ...(r.transcricao ? { transcricao: r.transcricao } : {}) };
     if (blocoPensa) {
       blocoPensa.classList.remove('ativo');
       blocoPensa.open = false;
@@ -1156,6 +1225,7 @@ async function enviar(texto) {
     if (r.transcricao && r.transcricao !== final) el.append(blocoTranscricao(r.transcricao));
     if (resposta.acao) el.append(cartaoAcao(resposta));
     if (r.fontes?.length) el.append(cartoesFontes(r.fontes));
+    if (resposta.oferta) el.append(blocoOferta(resposta));
     el.append(barraAcoes(resposta));
     rolar();
     if (!modoVoz.ativo && (cfg.lerRespostas === 'sempre' || (cfg.lerRespostas === 'voz' && falando))) falar(final, { velocidade: cfg.velocidadeVoz, resumo: true }).catch(() => {});
@@ -1547,8 +1617,14 @@ const modoVoz = {
       if (resposta && ultima?.acao?.nativo && !ultima.acao.estado) { corrente.cancelar(); await this.confirmarPorVoz(ultima); }
       else if (resposta) {
         if (!corrente.comecou) { this.estado('Falando…', ''); this.vigiarInterrupcao(); }
-        await corrente.terminar(resposta);
+        await corrente.terminar(this.soOComeco ? comecoFalado(resposta) : resposta);
+        // "quer que eu me aprofunde?": a próxima fala ("sim", "pesquisa", "não") responde
+        const ult = atual.mensagens.at(-1);
+        if (this.ativo && !this.interrompido && ult?.oferta && !ult.oferta.usada) {
+          await falar(aprofundar.TEXTO[ult.oferta.tipo], { velocidade: cfg.velocidadeVoz }).catch(() => {});
+        }
       } else corrente.cancelar();
+      this.soOComeco = false;
       this.fala = null;
       this.pararVigia();
       if (this.interrompido) { this.interrompido = false; som('ouvindo'); }

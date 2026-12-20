@@ -514,7 +514,7 @@ const FALADA = `A pessoa está conversando por VOZ: a sua resposta vai ser lida 
 - O texto veio de um ditado e pode ter palavras trocadas ou faltando: entenda pelo sentido mais provável. Se não der para entender, pergunte numa frase curta o que a pessoa quis dizer, sem inventar.
 - A pessoa pode te chamar de "Jarvis" (é a palavra que acorda você): é com você mesmo, o AuGPT. Não comente o nome.`;
 
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false, bloqueado = false, leve = false } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false, bloqueado = false, leve = false, semRotas = false } = {}, ui) {
   const prof = { ...(PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal) };
   // contexto pequeno (modelos leves, 4096): trechos menores para caber pedido + fontes + resposta
   if (contexto <= 4096) { prof.porPagina = Math.min(prof.porPagina, 1000); prof.paginas = Math.min(prof.paginas, 3); }
@@ -555,7 +555,8 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
 
   // rotas especiais, na ordem (a 1ª que servir responde; se devolver nada, segue para a próxima e por fim a pesquisa)
   const c = { pergunta, historico, imagens, documentos, audios, biblioteca, celular: celular && !bloqueado, foto, modo, contexto, conversaId, ui, comResumo, final, hist };
-  for (const rota of ROTAS) {
+  // aprofundar/pesquisar/resumir: o pedido é montado pelo app, vai direto ao modelo (sem ajuda, ações…)
+  for (const rota of semRotas ? [] : ROTAS) {
     if (!rota.quando(c)) continue;
     const r = await rota.rodar(c);
     if (r?.reescrever) { c.pergunta = pergunta = r.reescrever; continue; } // ex.: link bloqueado vira pesquisa pelo nome

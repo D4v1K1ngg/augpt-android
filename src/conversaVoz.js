@@ -112,3 +112,18 @@ export function semPalavraDeAtivacao(t) {
     .replace(/^\s*((hey|hei|ei|rei|e[iy]?|oi|ok|o)[\s,]+)?(jarvis|j[aá]rvis|jarves|jarbas|djarvis)\b[\s,.!?:-]*/i, '')
     .trim();
 }
+
+/** Resposta longa no modo voz: fala as 2 primeiras frases e avisa que o resto está escrito. */
+export function comecoFalado(texto, frases = 2) {
+  const limpo = String(texto || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/^#+[^\n]*$/gm, ' ') // títulos não se falam
+    .replace(/\s*\[(\d+)\]/g, '')
+    .replace(/[*_`>]/g, '')
+    .replace(/^\s*[-•]\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const partes = limpo.match(/[^.!?]+[.!?]+/g) || [limpo];
+  if (partes.length <= frases) return limpo;
+  return `${partes.slice(0, frases).map((x) => x.trim()).join(' ')} O resto deixei escrito no chat.`;
+}

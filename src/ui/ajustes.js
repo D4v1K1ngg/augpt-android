@@ -226,6 +226,8 @@ const paginaPesquisa = {
     const tem = await embeddings.instalado();
     const temEg2 = !tem && (await embeddings.motor()) === 'eg2';
     const inst = embeddings.progressoInstalacao();
+    const reforcos = [];
+    for (const m of todosModelos().filter((x) => !x.leve)) if ((await motor.baixado(m)) > 0) reforcos.push(m);
     const blocoEmb = inst
       ? `<div class="dl"><div class="barra"><i id="embBarra" style="width:${inst.total ? (inst.bytes / inst.total) * 100 : 0}%"></i></div><span class="progresso-txt" id="embTxt">${esc(inst.texto)}</span></div>`
       : tem
@@ -239,6 +241,9 @@ const paginaPesquisa = {
       </div>
       ${campo('Quando pesquisar', 'Auto: o AuGPT decide se a pergunta precisa da web', segmentado('modo', [['auto', 'Auto'], ['sempre', 'Sempre'], ['nunca', 'Nunca']], cfg.modo))}
       ${campo('Profundidade', 'Rápida: 3 páginas, uma rodada · Normal: 5 páginas e confere se respondeu · Funda: 8 páginas', segmentado('profundidade', Object.entries(PROFUNDIDADE).map(([k, v]) => [k, v.nome]), cfg.profundidade))}
+      <h3>Aprofundar</h3>
+      ${campo('Perguntar “quer que eu me aprofunde?”', 'No fim de respostas curtas sobre um tema, com botões Aprofundar, Pesquisar mais e Resumir. “Sim” falado ou escrito também vale', segmentado('oferecerAprofundar', [['leves', 'Modelos leves'], ['sempre', 'Sempre'], ['nunca', 'Nunca']], cfg.oferecerAprofundar || 'leves'))}
+      ${campo('Modelo de reforço', 'Com um modelo leve, aprofundar e pesquisar usam um modelo maior já baixado (alguns segundos para carregar na 1ª vez)', `<select id="selReforco" class="seletor-campo">${[['auto', 'Automático (Gemma 4)'], ['nenhum', 'Nenhum: o mesmo modelo'], ...reforcos.map((m) => [m.id, m.nome])].map(([v, n]) => `<option value="${esc(v)}" ${(cfg.modeloReforco || 'auto') === v ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`)}
       <h3>SearXNG (opcional)</h3>
       <p class="sx-nota">Junta Google, Brave, DuckDuckGo e outros numa busca só. Sem ele, o AuGPT usa DuckDuckGo e Bing.</p>
       ${campo('Usar SearXNG', '', segmentado('searxng', [['off', 'Não'], ['termux', 'Termux'], ['externo', 'Servidor']], cfg.searxng))}
@@ -247,6 +252,7 @@ const paginaPesquisa = {
       if (c === 'searxng') { desenharPainelSearxng(); acoes.prepararSearxng?.(); }
     });
     desenharPainelSearxng();
+    $('selReforco').onchange = (e) => { cfg.modeloReforco = e.target.value; salvarCfg(); };
     $('embInstalar')?.addEventListener('click', async () => {
       try {
         const p = embeddings.instalar();
