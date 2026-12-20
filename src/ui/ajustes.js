@@ -52,30 +52,40 @@ const velocidade = (id) => (cfg.velocidades[id]?.media ? `${cfg.velocidades[id].
 
 /* ------------------------------ início ------------------------------ */
 
-const SECOES = [
-  ['modelos', 'Modelos', 'Baixar, importar e escolher', ICONES.modelos],
-  ['geracao', 'Geração', 'Temperatura, top-k, instruções… por modelo', ICONES.ajustes || ICONES.engrenagem],
-  ['pesquisa', 'Pesquisa', 'Profundidade e SearXNG', ICONES.lupa],
-  ['imagens', 'Imagens', 'Detalhe e identificação de fotos', ICONES.imagem],
-  ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app || ICONES.raio],
-  ['atalhos', 'Widget e atalhos', 'Tela inicial, botão lateral, barra de notificações', ICONES.raio || ICONES.app],
-  ['rotinas', 'Rotinas', '“Bom dia” e outras sequências de pedidos', ICONES.raio || ICONES.app],
-  ['memoria', 'Memória', 'O que o AuGPT sabe sobre você', ICONES.lampada || ICONES.info],
-  ['notificacoes', 'Resumo de notificações', '“O que eu perdi?” · tudo fica no celular', ICONES.sino || ICONES.info],
-  ['voz', 'Voz e áudio', 'Ditado e leitura em voz alta', ICONES.onda],
-  ['aparencia', 'Aparência', 'Tema claro ou escuro e tamanho do texto', ICONES.pincel],
-  ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio || ICONES.onda],
-  ['segundo', 'Segundo plano', 'Notificações e continuar fora da tela', ICONES.sino || ICONES.info],
-  ['avancado', 'Avançado', 'GPU, MTP, núcleos e memória', ICONES.engrenagem],
-  ['execucoes', 'Execuções', 'Etapas, tokens, tempos e raciocínio · exportar', ICONES.lampada || ICONES.info],
-  ['sobre', 'Sobre', 'Versão, aparelho e dados', ICONES.info],
+// agrupados: primeiro o que mexe na IA, depois o assistente, o app e por último o técnico
+const GRUPOS = [
+  ['Inteligência', [
+    ['modelos', 'Modelos', 'Baixar, importar e escolher', ICONES.modelos],
+    ['geracao', 'Geração', 'Temperatura, instruções e tamanho por modelo', ICONES.ajustes],
+    ['pesquisa', 'Pesquisa', 'Quando pesquisar, profundidade e SearXNG', ICONES.lupa],
+    ['imagens', 'Imagens', 'Ver fotos, detalhe e identificação', ICONES.imagem],
+  ]],
+  ['Assistente', [
+    ['voz', 'Voz e áudio', 'Conversa por voz, ditado e leitura', ICONES.onda],
+    ['rotinas', 'Rotinas', '“Bom dia” e outras sequências de pedidos', ICONES.raio],
+    ['memoria', 'Memória', 'O que o AuGPT sabe sobre você', ICONES.lampada],
+    ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app],
+    ['notificacoes', 'Resumo de notificações', '“O que eu perdi?” · tudo fica no celular', ICONES.sino],
+  ]],
+  ['App', [
+    ['aparencia', 'Aparência', 'Tema claro ou escuro e tamanho do texto', ICONES.pincel],
+    ['atalhos', 'Widget e atalhos', 'Tela inicial, botão lateral, barra de notificações', ICONES.app],
+    ['segundo', 'Segundo plano', 'Continuar fora da tela e avisar quando ficar pronta', ICONES.relogio],
+  ]],
+  ['Sistema', [
+    ['avancado', 'Avançado', 'GPU, MTP, núcleos e memória', ICONES.chip],
+    ['velocidade', 'Teste de velocidade', 'Leitura e geração dos modelos', ICONES.raio],
+    ['execucoes', 'Execuções', 'Registro de cada resposta · exportar', ICONES.registro],
+    ['sobre', 'Sobre', 'Versão, aparelho e dados', ICONES.info],
+  ]],
 ];
+const SECOES = GRUPOS.flatMap(([, itens]) => itens);
 
 export const paginaInicio = {
   titulo: 'Ajustes',
   desenhar(el) {
-    el.innerHTML = `<div class="menu-secoes">${SECOES.map(([id, t, d, ic]) => `
-      <button class="item-secao" data-secao="${id}" type="button"><span class="ic">${ic}</span><span class="txt"><b>${t}</b><small>${d}</small></span>${ICONES.direita}</button>`).join('')}</div>`;
+    el.innerHTML = GRUPOS.map(([grupo, itens]) => `<p class="grupo-titulo">${grupo}</p><div class="menu-secoes">${itens.map(([id, t, d, ic]) => `
+      <button class="item-secao" data-secao="${id}" type="button"><span class="ic">${ic}</span><span class="txt"><b>${t}</b><small>${d}</small></span>${ICONES.direita}</button>`).join('')}</div>`).join('');
     el.onclick = (e) => {
       const id = e.target.closest('[data-secao]')?.dataset.secao;
       if (id) empurrar(PAGINAS[id]);

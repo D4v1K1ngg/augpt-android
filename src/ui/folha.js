@@ -14,7 +14,9 @@ function render() {
   if (!p) return fecharFolha();
   $('folhaTitulo').textContent = p.titulo;
   const voltar = $('folhaVoltar');
-  voltar.innerHTML = pilha.length > 1 ? `${ICONES.voltar}<span>Voltar</span>` : `${ICONES.fechar}<span>Fechar</span>`;
+  // padrão do Android: seta de voltar no canto (na primeira página ela fecha)
+  voltar.innerHTML = ICONES.voltar;
+  voltar.setAttribute('aria-label', pilha.length > 1 ? 'Voltar' : 'Fechar');
   const el = $('folhaConteudo');
   el.innerHTML = '';
   el.scrollTop = 0;
