@@ -41,6 +41,75 @@ class AuGPTSistema : Plugin() {
         criarCanais(context)
         Lembretes.criarCanais(context)
         activity?.intent?.let { receber(it) }
+        // palavra de ativação ligada: volta a ouvir ao abrir o app (o Android não deixa ligar o microfone sozinho no boot)
+        if (Escuta.ligada(context) && Escuta.instalado(context) && temMicrofone()) try { ServicoEscuta.ligar(context) } catch (_: Throwable) {}
+    }
+
+    private fun temMicrofone() = ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    /* ------------------------------ assistente do Android e palavra de ativação ------------------------------ */
+
+    @PluginMethod
+    fun assistenteEstado(call: PluginCall) {
+        call.resolve(JSObject().put("padrao", Assistente.ehPadrao(context)).put("bloqueado", Assistente.bloqueado(context))
+            .put("sobreBloqueio", Assistente.sobreBloqueio))
+    }
+
+    /** Abre a tela do Android onde se escolhe o assistente digital. */
+    @PluginMethod
+    fun assistenteAbrirAjustes(call: PluginCall) {
+        val tentativas = listOf(
+            Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS),
+            Intent("android.settings.MANAGE_DEFAULT_APPS_SETTINGS"),
+            Intent(android.provider.Settings.ACTION_SETTINGS),
+        )
+        for (i in tentativas) {
+            try { activity.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return call.resolve() } catch (_: Throwable) {}
+        }
+        call.reject("Não consegui abrir os ajustes do Android.")
+    }
+
+    /** Fechou o modo voz que abriu por cima da tela de bloqueio: o app volta para trás dela. */
+    @PluginMethod
+    fun sairDoBloqueio(call: PluginCall) {
+        activity.runOnUiThread { Assistente.sairDoBloqueio(activity); call.resolve() }
+    }
+
+    /** Pede o desbloqueio (para ações e dados pessoais com o celular bloqueado). { ok } */
+    @PluginMethod
+    fun desbloquear(call: PluginCall) {
+        activity.runOnUiThread { Assistente.desbloquear(activity) { ok -> call.resolve(JSObject().put("ok", ok)) } }
+    }
+
+    @PluginMethod
+    fun escutaEstado(call: PluginCall) {
+        call.resolve(JSObject().put("instalado", Escuta.instalado(context)).put("ligada", Escuta.ligada(context))
+            .put("palavra", Escuta.PALAVRA).put("nota", Escuta.ultimaNota.toDouble()))
+    }
+
+    /** { ligada?, sensibilidade?: 'alta'|'media'|'baixa', telaApagada? } — baixa os modelos (~3,6 MB) na 1ª vez. */
+    @PluginMethod
+    fun escutaConfigurar(call: PluginCall) {
+        val ligada = call.getBoolean("ligada")
+        if (ligada == true && !temMicrofone()) return call.reject("Permita o microfone para o AuGPT primeiro.")
+        Thread {
+            try {
+                if (ligada == true && !Escuta.instalado(context)) Escuta.baixar(context)
+                Escuta.guardar(context, ligada, call.getString("sensibilidade"), call.getBoolean("telaApagada"))
+                if (ligada == true) ServicoEscuta.ligar(context)
+                if (ligada == false) ServicoEscuta.desligar(context)
+                call.resolve(JSObject().put("ligada", Escuta.ligada(context)))
+            } catch (t: Throwable) {
+                call.reject("Não consegui preparar a palavra: ${t.message ?: t}")
+            }
+        }.start()
+    }
+
+    /** O modo voz pega o microfone: { pausar: true } ao abrir, false ao fechar. */
+    @PluginMethod
+    fun escutaPausar(call: PluginCall) {
+        Escuta.pausadaPeloApp = call.getBoolean("pausar", false) == true
+        call.resolve()
     }
 
     override fun handleOnNewIntent(intent: Intent) {
@@ -101,7 +170,7 @@ class AuGPTSistema : Plugin() {
             if (telaAcao != null) intent.action = null
             telaPendente = tela
             textoPendente = texto
-            notifyListeners("abrirTela", JSObject().put("tela", tela).put("texto", texto), true)
+            notifyListeners("abrirTela", JSObject().put("tela", tela).put("texto", texto).put("bloqueio", Assistente.sobreBloqueio), true)
         }
         // texto selecionado em outro app → "Perguntar ao AuGPT"
         if (intent.action == Intent.ACTION_PROCESS_TEXT) {
@@ -158,7 +227,7 @@ class AuGPTSistema : Plugin() {
     fun telaPegar(call: PluginCall) {
         val t = telaPendente
         telaPendente = null
-        call.resolve(JSObject().put("tela", t ?: "").put("texto", textoPendente))
+        call.resolve(JSObject().put("tela", t ?: "").put("texto", textoPendente).put("bloqueio", Assistente.sobreBloqueio))
         textoPendente = ""
     }
 

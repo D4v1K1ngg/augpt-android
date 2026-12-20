@@ -53,6 +53,11 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/atalhos" />
 
             <!-- texto selecionado em qualquer app → "Perguntar ao AuGPT" no menu de copiar/colar -->
+            <!-- segurar o botão do fone / comando de voz -->
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <intent-filter android:label="Perguntar ao AuGPT">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -166,6 +171,35 @@
         </provider>
             <service android:name=".ServicoDownload" android:exported="false" android:foregroundServiceType="dataSync" />
         <service android:name=".ServicoBolhaManga" android:exported="false" android:foregroundServiceType="mediaProjection" />
+
+        <!-- assistente digital do Android (Apps padrão → Assistente digital) -->
+        <service
+            android:name=".AuGPTInteracao"
+            android:label="AuGPT"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:exported="true">
+            <meta-data android:name="android.voice_interaction" android:resource="@xml/interacao_voz" />
+            <intent-filter>
+                <action android:name="android.service.voice.VoiceInteractionService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".AuGPTSessaoServico"
+            android:permission="android.permission.BIND_VOICE_INTERACTION"
+            android:exported="true" />
+        <!-- repassa o ditado ao reconhecedor do Google (o assistente padrão vira o reconhecedor do celular) -->
+        <service
+            android:name=".AuGPTReconhecimento"
+            android:label="AuGPT (repassa ao Google)"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data android:name="android.speech" android:resource="@xml/reconhecimento" />
+        </service>
+        <!-- palavra de ativação ("Hey Jarvis") -->
+        <service android:name=".ServicoEscuta" android:exported="false" android:foregroundServiceType="microphone" />
     </application>
 
     <!-- Permissions -->

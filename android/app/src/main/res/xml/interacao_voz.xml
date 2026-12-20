@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AuGPT como assistente digital: segurar home/lateral, gesto do canto, botão do fone, atalho da tela de bloqueio -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.d4v1k1ngg.augpt.AuGPTSessaoServico"
+    android:recognitionService="com.d4v1k1ngg.augpt.AuGPTReconhecimento"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true"
+    android:supportsLocalInteraction="false" />
