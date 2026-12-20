@@ -35,7 +35,7 @@ import { abrirTradutor, configurarTradutor } from './ui/tradutor.js';
 import { abrirGaleria, resultadosGaleria, videoAbertoAgora, fecharVideo } from './ui/galeria.js';
 import * as emb2 from './emb2.js';
 import { faltando as faltandoEtapa } from './etapas.js';
-import { criarFalaContinua, som, entenderResposta, ORDINAIS } from './conversaVoz.js';
+import { criarFalaContinua, som, entenderResposta, ORDINAIS, pedidoPessoal } from './conversaVoz.js';
 import * as memoria from './memoria.js';
 import * as ferramentas from './ferramentas.js';
 import { aparelho as infoAparelho } from './aparelho.js';
@@ -1102,7 +1102,7 @@ async function enviar(texto) {
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
-      conversaId: atual.id, voz: modoVoz.ativo,
+      conversaId: atual.id, voz: modoVoz.ativo, bloqueado: modoVoz.ativo && modoVoz.bloqueio,
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); pipo.etapa(n); },
       pensamento: (t) => {
@@ -1346,9 +1346,19 @@ const modoVoz = {
     $('vozTexto').textContent = texto;
     $('modoVoz').dataset.estado = { 'Ouvindo…': 'ouvindo', 'Pensando…': 'pensando', 'Falando…': 'falando' }[t] || '';
   },
-  async abrir() {
+  async abrir({ bloqueio = false, origem = '' } = {}) {
     if (!motor.nativo) return aviso('O modo voz funciona no app instalado.');
-    if (estado.gerando) return aviso('Espere a resposta terminar.');
+    if (this.ativo) return;
+    if (estado.gerando) {
+      if (!bloqueio) return aviso('Espere a resposta terminar.');
+      motor.parar(); // chamado pelo assistente: a pessoa quer falar agora
+    }
+    // a palavra de ativação solta o microfone enquanto o modo voz conversa
+    Sistema.escutaPausar({ pausar: true }).catch(() => {});
+    this.bloqueio = bloqueio;
+    this.origem = origem;
+    // assistente / palavra / fone: conversa nova, para não misturar com o assunto aberto
+    if (origem && atual.mensagens.length) novaConversa();
     this.ativo = true;
     this.pausado = false;
     this.semGemma = false;
@@ -1358,6 +1368,8 @@ const modoVoz = {
   },
   fechar() {
     this.ativo = false;
+    Sistema.escutaPausar({ pausar: false }).catch(() => {});
+    if (this.bloqueio) { this.bloqueio = false; Sistema.sairDoBloqueio().catch(() => {}); }
     this.fala?.cancelar();
     this.pararVigia();
     this.pararEscuta?.();
@@ -1501,6 +1513,15 @@ const modoVoz = {
       }
       vazios = 0;
       if (/^(sair|tchau|encerrar|parar|desligar)( do modo voz)?\.?$/i.test(fala)) { this.fechar(); break; }
+      // celular bloqueado: ações e coisas pessoais só depois de desbloquear (digital/PIN)
+      if (this.bloqueio && pedidoPessoal(fala)) {
+        this.estado('Falando…', '');
+        const aviso1 = falar('Para isso, desbloqueie o celular.', { velocidade: cfg.velocidadeVoz }).catch(() => {});
+        const { ok } = await Sistema.desbloquear().catch(() => ({ ok: false }));
+        await aviso1;
+        if (!ok) continue;
+        this.bloqueio = false;
+      }
       this.estado('Pensando…', fala);
       som('pensando');
       estado.perguntouFalando = true;
@@ -1605,7 +1626,8 @@ async function abrirTelaPedida(d) {
   try {
     if (folhaAberta()) fecharFolha();
     if (gavetaAberta()) fecharGaveta();
-    if (tela === 'notas') abrirNotas();
+    if (tela === 'voz') await modoVoz.abrir({ bloqueio: !!d.bloqueio, origem: d.texto });
+    else if (tela === 'notas') abrirNotas();
     else if (tela === 'manga') abrirManga();
     else if (tela === 'nova') { novaConversa(); entrada.focus(); }
     else if (tela === 'ditar') { if (!estado.gerando) $('btnMic').click(); }

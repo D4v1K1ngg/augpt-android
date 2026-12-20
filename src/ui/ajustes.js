@@ -62,6 +62,7 @@ const GRUPOS = [
   ]],
   ['Assistente', [
     ['voz', 'Voz e áudio', 'Conversa por voz, ditado e leitura', ICONES.onda],
+    ['assistente', 'Assistente do celular', 'Segurar o botão, tela de bloqueio, “Hey Jarvis”', ICONES.falar],
     ['rotinas', 'Rotinas', '“Bom dia” e outras sequências de pedidos', ICONES.raio],
     ['memoria', 'Memória', 'O que o AuGPT sabe sobre você', ICONES.lampada],
     ['integracoes', 'Integrações', 'Alarme, agenda, contatos, WhatsApp, mapas…', ICONES.app],
@@ -347,6 +348,48 @@ export const atualizarPainelSearxng = () => { if (painelSearxngVisivel()) desenh
 /* ------------------------------ voz ------------------------------ */
 
 let desligarVoz = null;
+/* Assistente do celular: AuGPT como assistente digital do Android + palavra de ativação. */
+const paginaAssistente = {
+  titulo: 'Assistente do celular',
+  async desenhar(el) {
+    if (!sistemaNativo) { el.innerHTML = '<p class="sx-nota">Funciona no app instalado.</p>'; return; }
+    const [a, e] = await Promise.all([
+      Sistema.assistenteEstado().catch(() => ({})),
+      Sistema.escutaEstado().catch(() => ({})),
+    ]);
+    const sens = cfg.escutaSensibilidade || 'media';
+    el.innerHTML = `
+      <div class="cartao-modelo ${a.padrao ? 'em-uso' : ''}">
+        <div class="cab"><strong>Assistente padrão do Android</strong>${a.padrao ? '<span class="selo">ativo</span>' : ''}</div>
+        <p>${a.padrao
+          ? 'Segurar o botão home ou o lateral, o gesto do canto da tela e segurar o botão do fone abrem a conversa por voz do AuGPT, até com o celular bloqueado.'
+          : 'Escolha o AuGPT em <b>Assistente digital</b> (ou “App de assistência”). Depois, segurar o botão home/lateral, o gesto do canto e o botão do fone abrem a conversa por voz.'}</p>
+        <button class="botao pequeno ${a.padrao ? 'secundario' : ''}" id="assEscolher" type="button">${a.padrao ? 'Trocar assistente' : 'Escolher o AuGPT'}</button>
+        <p class="sx-nota">No Samsung: Configurações → Apps → Escolher apps padrão → Assistente digital. Para o botão lateral: Recursos avançados → Botão lateral → Pressionar e segurar → Assistente digital (se o seu One UI tiver a opção). O ditado continua usando o reconhecedor do Google.</p>
+      </div>
+      <div class="cartao-modelo ${e.ligada ? 'em-uso' : ''}">
+        <div class="cab"><strong>Palavra de ativação</strong>${e.ligada ? '<span class="selo">ouvindo</span>' : ''}</div>
+        <p>Diga <b>“Hey Jarvis”</b> e o AuGPT abre a conversa por voz, sem tocar no celular. Tudo roda no aparelho, sem internet (openWakeWord, ~3,6 MB). Por enquanto a palavra é em inglês: uma em português precisa de um modelo treinado só para ela.</p>
+        ${campo('Ouvir “Hey Jarvis”', 'Fica uma notificação fixa enquanto estiver ligado (exigência do Android)', chave('chEscuta', !!e.ligada))}
+        ${e.ligada ? campo('Sensibilidade', 'Alta atende de longe; Baixa evita acordar com a TV ou conversa', segmentado('escutaSensibilidade', [['baixa', 'Baixa'], ['media', 'Média'], ['alta', 'Alta']], sens)) : ''}
+        ${e.ligada ? campo('Também com a tela apagada', 'Gasta mais bateria. Desligado: só ouve com a tela acesa', chave('chEscutaApagada', !!cfg.escutaTelaApagada)) : ''}
+        <p class="sx-nota" id="escutaNota"></p>
+      </div>
+      <p class="sx-nota">Com o celular bloqueado, o AuGPT responde perguntas gerais. Para ações (mensagens, alarmes, ligações) e coisas pessoais (notas, agenda, memória) ele pede o desbloqueio antes.</p>`;
+    $('assEscolher').onclick = () => Sistema.assistenteAbrirAjustes().catch((x) => aviso(x.message || String(x)));
+    const configurar = async (dados, msg) => {
+      $('escutaNota').textContent = msg || '';
+      try { await Sistema.escutaConfigurar(dados); redesenharFolha(); } catch (x) { aviso(x.message || String(x), 5000); redesenharFolha(); }
+    };
+    $('chEscuta').onchange = (ev) => {
+      ev.target.disabled = true;
+      configurar({ ligada: ev.target.checked, sensibilidade: sens, telaApagada: !!cfg.escutaTelaApagada }, ev.target.checked && !e.instalado ? 'Baixando a palavra (~3,6 MB)…' : '');
+    };
+    if ($('chEscutaApagada')) $('chEscutaApagada').onchange = (ev) => { cfg.escutaTelaApagada = ev.target.checked; salvarCfg(); configurar({ telaApagada: ev.target.checked }); };
+    ligarSegmentados(el, (c) => { if (c === 'escutaSensibilidade') configurar({ sensibilidade: cfg.escutaSensibilidade }); });
+  },
+};
+
 const paginaVoz = {
   titulo: 'Voz e áudio',
   aoSair() { desligarVoz?.(); desligarVoz = null; },
@@ -896,5 +939,5 @@ const paginaSobre = {
   },
 };
 
-const PAGINAS = { modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, notificacoes: paginaNotificacoes, memoria: paginaMemoria, rotinas: paginaRotinas, sobre: paginaSobre, execucoes: paginaExecucoes };
+const PAGINAS = { assistente: paginaAssistente, modelos: paginaModelos, pesquisa: paginaPesquisa, voz: paginaVoz, aparencia: paginaAparencia, avancado: paginaAvancado, velocidade: paginaVelocidade, geracao: paginaGeracao, imagens: paginaImagens, integracoes: paginaIntegracoes, segundo: paginaSegundo, atalhos: paginaAtalhos, notificacoes: paginaNotificacoes, memoria: paginaMemoria, rotinas: paginaRotinas, sobre: paginaSobre, execucoes: paginaExecucoes };
 export { memoriaNecessaria };

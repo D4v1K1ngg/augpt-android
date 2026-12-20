@@ -490,12 +490,13 @@ const FALADA = `A pessoa está conversando por VOZ: a sua resposta vai ser lida 
 - Números, horários e valores como se fala ("três e meia da tarde", "cerca de duzentos reais"). Sem siglas difíceis de pronunciar.
 - Se o assunto pede mais detalhe, dê o essencial e termine com uma pergunta curta, por exemplo "Quer que eu detalhe?".`;
 
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false, bloqueado = false } = {}, ui) {
   const prof = { ...(PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal) };
   // contexto pequeno (modelos leves, 4096): trechos menores para caber pedido + fontes + resposta
   if (contexto <= 4096) { prof.porPagina = Math.min(prof.porPagina, 1000); prof.paginas = Math.min(prof.paginas, 3); }
   // memória pessoal: fatos que o usuário pediu para guardar (os mais ligados à pergunta)
-  const memo = await memoria.paraPrompt(pergunta).catch(() => '');
+  // com o celular bloqueado (modo voz por cima da tela de bloqueio) não fala fatos pessoais em voz alta
+  const memo = bloqueado ? '' : await memoria.paraPrompt(pergunta).catch(() => '');
   const comResumo = (sis) => {
     let t = sis;
     if (geracao.sistema?.trim()) t += `\n\nInstruções do usuário (siga sempre):\n${geracao.sistema.trim()}`;
@@ -529,7 +530,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   const tipo = tipoDoPedido(pergunta);
 
   // rotas especiais, na ordem (a 1ª que servir responde; se devolver nada, segue para a próxima e por fim a pesquisa)
-  const c = { pergunta, historico, imagens, documentos, audios, biblioteca, celular, foto, modo, contexto, conversaId, ui, comResumo, final, hist };
+  const c = { pergunta, historico, imagens, documentos, audios, biblioteca, celular: celular && !bloqueado, foto, modo, contexto, conversaId, ui, comResumo, final, hist };
   for (const rota of ROTAS) {
     if (!rota.quando(c)) continue;
     const r = await rota.rodar(c);

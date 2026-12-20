@@ -62,3 +62,14 @@ test('EG2: cosseno e formatos de texto', async () => {
   assert.equal(formatoEg2({ texto: 'oi' }), 'title: none | text: oi');
   assert.equal(consultaEg2('x'), 'task: search result | query: x');
 });
+
+test('tela bloqueada: o que pede desbloqueio', async () => {
+  const { pedidoPessoal } = await import('../src/conversaVoz.js');
+  for (const f of ['manda mensagem pro Djeison', 'o que tem na minha agenda amanhã?', 'lê minhas notas', 'me lembra de pagar a fatura']) assert.ok(pedidoPessoal(f), f);
+  for (const f of ['qual a capital da França?', 'quanto é 15 por cento de 80?', 'me conta uma curiosidade sobre o espaço']) assert.ok(!pedidoPessoal(f), f);
+});
+
+test('ajuda: acha a página do assistente do celular', () => {
+  assert.equal(ajuda.secoesPara('como deixo o augpt como assistente padrão no botão lateral?')[0]?.tela, 'ajustes:assistente');
+  assert.equal(ajuda.secoesPara('como ligo o hey jarvis?')[0]?.tela, 'ajustes:assistente');
+});

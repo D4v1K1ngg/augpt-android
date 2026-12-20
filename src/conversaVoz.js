@@ -4,6 +4,7 @@
  */
 import { cfg } from './estado.js';
 import { falar } from './voz.js';
+import * as acoes from './acoes.js';
 
 /**
  * Fala em fluxo: recebe o texto conforme o modelo escreve e vai falando frase por frase, sem esperar o fim.
@@ -97,3 +98,10 @@ export function entenderResposta(fala, opcoes) {
   if (/\b(sim|pode|confirm\w*|isso|manda|envia|faz|faca|ok|okay|beleza|claro|certeza|positivo|vai|bora|liga|quero|exato)\b/.test(t)) return opcoes ? '0' : 'sim';
   return null;
 }
+
+/** Pedido que mexe no celular ou em dados pessoais (com a tela bloqueada, pede para desbloquear antes). */
+export function pedidoPessoal(fala) {
+  const t = fala.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  return acoes.provavel(fala) || /\b(minhas?|meus?|nota|notas|lembrete|lembretes|agenda|compromisso|mensage\w*|whatsapp|conversa\w*|memoria|foto\w*|galeria|notifica\w*|contato\w*|ligar|liga para|manda|envia)\b/.test(t);
+}
+
