@@ -5,6 +5,9 @@
  *
  * O tokenizador roda aqui (@huggingface/tokenizers, conferido igual ao tokenizers do Rust); o modelo roda no
  * nativo (Embeddings.kt, ONNX Runtime).
+ *
+ * Sem ele, mas com o EmbeddingGemma 2 baixado (Busca de mídia), notas, memória, conversas e trechos da pesquisa
+ * usam o EG2: um download só serve para tudo. A Biblioteca guarda ids do tokenizador do 300M, então segue nele.
  */
 import { Capacitor } from '@capacitor/core';
 import { Filesystem, Directory } from '@capacitor/filesystem';
@@ -13,6 +16,8 @@ import { Nativo } from './nativo.js';
 import { cfg as ajustes } from './estado.js';
 import { nativo } from './motor.js';
 import { avisar } from './estado.js';
+import { Ferramentas } from './ferramentas.js';
+import * as emb2 from './emb2.js';
 
 const HF = 'https://huggingface.co/onnx-community/embeddinggemma-300m-ONNX/resolve/main';
 const PASTA = 'pesquisa/embeddinggemma';
@@ -94,14 +99,28 @@ async function carregarTokenizador() {
 }
 
 let disponivelCache = null;
-/** Pronto para usar? (instalado e carregável; o resultado fica guardado até instalar/apagar) */
-export async function disponivel() {
-  if (ajustes.embeddings === false) return false; // desligado pelo usuário em Ajustes → Pesquisa
-  if (disponivelCache !== null) return disponivelCache;
-  disponivelCache = await instalado();
-  return disponivelCache;
+let motorCache = null; // 'eg1' | 'eg2' | 'nenhum'
+let motorVisto = 0;
+/** Qual modelo de sentido usar no texto: o 300M (mais rápido) se baixado; senão o EG2 da Busca de mídia. */
+export async function motor() {
+  if (ajustes.embeddings === false) return null; // desligado pelo usuário em Ajustes → Pesquisa
+  if (motorCache && motorCache !== 'nenhum') return motorCache;
+  if (motorCache === 'nenhum' && Date.now() - motorVisto < 60000) return null; // sem nenhum: olha de novo a cada minuto
+  motorVisto = Date.now();
+  if (await instalado()) motorCache = 'eg1';
+  else motorCache = nativo && (await emb2.estado().catch(() => ({}))).instalado ? 'eg2' : 'nenhum';
+  if (motorCache === 'nenhum') disponivelCache = null;
+  return motorCache === 'nenhum' ? null : motorCache;
 }
-export const esquecerDisponibilidade = () => { disponivelCache = null; };
+/** Pronto para usar? (algum dos dois; o resultado fica guardado até instalar/apagar) */
+export async function disponivel() {
+  if (ajustes.embeddings === false) return false;
+  if (disponivelCache !== null) return disponivelCache;
+  const m = await motor();
+  if (m) disponivelCache = true; // "não tem" não fica guardado: o EG2 pode terminar de baixar
+  return !!m;
+}
+export const esquecerDisponibilidade = () => { disponivelCache = null; motorCache = null; };
 
 /** Tira o modelo da memória (ao desligar em Ajustes). */
 export async function liberar() {
@@ -110,7 +129,7 @@ export async function liberar() {
 
 /** Pré-carrega tokenizador e modelo (para a primeira pesquisa não esperar). */
 export async function preCarregar() {
-  if (!(await disponivel())) return;
+  if ((await motor()) !== 'eg1') return; // o EG2 carrega na primeira busca
   await Promise.all([carregarTokenizador(), Nativo.embedCarregar({ threads: 4 })]);
 }
 
@@ -119,12 +138,38 @@ export async function preCarregar() {
  * textos: [{ texto, titulo }]
  */
 export async function pontuar(pergunta, textos) {
+  if ((await motor()) === 'eg2') return pontuarEg2(pergunta, textos);
   const tk = await carregarTokenizador();
   const ids = (t) => tk.encode(t).ids;
   const consulta = ids(PREFIXO_CONSULTA + pergunta);
   const lista = textos.map((t) => ids(prefixoTexto(t.titulo) + t.texto).slice(0, 256));
   const r = await Nativo.embedPontuar({ consulta, textos: lista });
   return r.notas;
+}
+
+// vetores do EG2 já calculados (notas e fatos da memória se repetem a cada pergunta)
+const vetoresEg2 = new Map();
+const MAX_GUARDADOS = 600;
+export const formatoEg2 = (t) => prefixoTexto(t.titulo) + String(t.texto).slice(0, 2000);
+export const consultaEg2 = (pergunta) => PREFIXO_CONSULTA + pergunta;
+export function cosseno(a, b) {
+  let ab = 0, aa = 0, bb = 0;
+  for (let i = 0; i < a.length; i++) { ab += a[i] * b[i]; aa += a[i] * a[i]; bb += b[i] * b[i]; }
+  return aa && bb ? ab / Math.sqrt(aa * bb) : 0;
+}
+async function pontuarEg2(pergunta, textos) {
+  const formatos = textos.map(formatoEg2);
+  const faltam = [...new Set(formatos.filter((f) => !vetoresEg2.has(f)))];
+  let vetores;
+  try {
+    ({ vetores } = await Ferramentas.emb2Textos({ textos: [consultaEg2(pergunta), ...faltam] }));
+  } catch (e) {
+    esquecerDisponibilidade(); // apagado na Busca de mídia, por exemplo
+    throw e;
+  }
+  faltam.forEach((f, i) => vetoresEg2.set(f, vetores[i + 1]));
+  while (vetoresEg2.size > MAX_GUARDADOS) vetoresEg2.delete(vetoresEg2.keys().next().value);
+  return formatos.map((f) => cosseno(vetores[0], vetoresEg2.get(f)));
 }
 
 /** ids dos trechos de um documento (formato de documento do EmbeddingGemma), cortados em 256 tokens. */

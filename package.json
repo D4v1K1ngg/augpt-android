@@ -7,7 +7,10 @@
     "postinstall": "node scripts/otimizar-llama.cjs",
     "build": "esbuild src/main.js --bundle --format=iife --target=chrome110 --outfile=www/app.js && mkdir -p www/pdfjs && cp node_modules/pdfjs-dist/build/pdf.min.mjs node_modules/pdfjs-dist/build/pdf.worker.min.mjs www/pdfjs/",
     "sync": "npm run build && npx cap sync android",
-    "apk": "npm run sync && cd android && ./gradlew assembleDebug"
+    "apk": "npm run sync && cd android && ./gradlew assembleDebug",
+    "lint": "eslint src",
+    "test": "node testes/rodar.mjs",
+    "verificar": "npm run lint && npm test"
   },
   "dependencies": {
     "@capacitor-community/speech-recognition": "^9.0.0",
@@ -24,6 +27,8 @@
   },
   "devDependencies": {
     "@capacitor/cli": "^9.2.0",
-    "esbuild": "^0.25.0"
+    "esbuild": "^0.25.0",
+    "eslint": "^9.39.5",
+    "globals": "^15.15.0"
   }
 }

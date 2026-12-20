@@ -12,7 +12,22 @@ permissions:
   contents: write
 
 jobs:
+  # verificador: lint (variáveis não definidas, chaves repetidas…) e testes; se falhar, não gera APK
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm test
+
   apk:
+    needs: verificar
     # dois APKs em paralelo:
     #  - otimizado: llama.cpp com dotprod/i8mm (S26 Ultra e celulares de 2020 para cá)
     #  - generico:  roda em qualquer ARM64 (ex.: Moto G7 Play, Cortex-A53)

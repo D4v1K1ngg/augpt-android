@@ -1,7 +1,7 @@
 /**
  * Ajustes em páginas: Modelos · Pesquisa · Voz e áudio · Aparência · Avançado · Sobre.
  */
-import { $, cfg, salvarCfg, todosModelos, acharModelo, estado, aviso, gb, ICONES, ouvir as ouvirEvento, avisar, VERSAO_WEB, geracaoDe, geracaoPadrao } from '../estado.js';
+import { $, cfg, salvarCfg, todosModelos, acharModelo, estado, aviso, gb, ICONES, ouvir as ouvirEvento, avisar, VERSAO_WEB, geracaoDe } from '../estado.js';
 import { Sistema, nativo as sistemaNativo } from '../sistema.js';
 import { Nativo } from '../nativo.js';
 import { esc } from '../md.js';
@@ -79,7 +79,6 @@ const GRUPOS = [
     ['sobre', 'Sobre', 'Versão, aparelho e dados', ICONES.info],
   ]],
 ];
-const SECOES = GRUPOS.flatMap(([, itens]) => itens);
 
 export const paginaInicio = {
   titulo: 'Ajustes',
@@ -224,14 +223,15 @@ const paginaPesquisa = {
   aoSair() { desligarEmb?.(); desligarEmb = null; },
   async desenhar(el) {
     const tem = await embeddings.instalado();
+    const temEg2 = !tem && (await embeddings.motor()) === 'eg2';
     const inst = embeddings.progressoInstalacao();
     const blocoEmb = inst
       ? `<div class="dl"><div class="barra"><i id="embBarra" style="width:${inst.total ? (inst.bytes / inst.total) * 100 : 0}%"></i></div><span class="progresso-txt" id="embTxt">${esc(inst.texto)}</span></div>`
       : tem
         ? `${campo('Usar na pesquisa', cfg.embeddings !== false ? 'Ligado: escolhe trechos pelo sentido' : 'Desligado: escolhe trechos só pelas palavras', chave('chEmb', cfg.embeddings !== false))}<div class="botoes"><span class="selo">instalada</span><button class="botao pequeno perigo" id="embApagar" type="button">Apagar</button></div>`
-        : `<button class="botao pequeno" id="embInstalar" type="button">${ICONES.baixar} Baixar · ${embeddings.TAMANHO_MB} MB</button>`;
+        : `${temEg2 ? '<p>Já funciona com o EmbeddingGemma 2 da Busca de mídia. Este é menor e mais rápido na pesquisa, e a Biblioteca precisa dele.</p>' : ''}<button class="botao pequeno" id="embInstalar" type="button">${ICONES.baixar} Baixar · ${embeddings.TAMANHO_MB} MB</button>`;
     el.innerHTML = `
-      <div class="cartao-modelo ${tem && cfg.embeddings !== false ? 'em-uso' : ''}">
+      <div class="cartao-modelo ${(tem || temEg2) && cfg.embeddings !== false ? 'em-uso' : ''}">
         <div class="cab"><strong>Pesquisa melhorada (EmbeddingGemma)</strong></div>
         <p>Escolhe os trechos das páginas pelo sentido da pergunta, não só pelas palavras — o mesmo do AuGPT desktop, onde acertou o trecho certo em 29 de 31 perguntas (19 sem ele).</p>
         ${blocoEmb}

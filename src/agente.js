@@ -254,7 +254,7 @@ async function escolherTrechos(lidas, pergunta, porPagina, ui) {
   let comSentido = false;
   if (await embeddings.disponivel()) {
     try {
-      ui.etapa('trechos', { modelo: 'EmbeddingGemma' });
+      ui.etapa('trechos', { modelo: (await embeddings.motor()) === 'eg2' ? 'EmbeddingGemma 2' : 'EmbeddingGemma' });
       const lista = [];
       for (const [p, l] of lidas.entries()) {
         for (const i of candidatosDaPagina(l, pergunta)) lista.push({ p, i, texto: l.trechos[i], titulo: l.titulo });
@@ -354,12 +354,133 @@ Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se
  *   ui.texto(parcial)     — resposta sendo escrita
  */
 /** "…/BenQ-Shielding-Tecnologia-Vibrance-eQualizer/dp/B0D5…" → "BenQ Shielding Tecnologia Vibrance eQualizer". */
-function nomeDoLink(url) {
+export function nomeDoLink(url) {
   try {
     const partes = new URL(url).pathname.split('/').map(decodeURIComponent).filter((p) => /[a-z].*-.*[a-z]/i.test(p) && p.length > 8 && !/^ref=|^dp$/i.test(p));
     const melhor = partes.sort((a, b) => b.split('-').length - a.split('-').length)[0];
     return melhor ? melhor.replace(/\.(html?|php)$/i, '').replace(/[-_]+/g, ' ').trim() : '';
   } catch { return ''; }
+}
+
+/* ------------------------------ rotas especiais (antes da pesquisa) ------------------------------ */
+
+const semAnexo = (c) => !c.imagens.length && !c.documentos.length;
+export const linksDa = (pergunta) => [...new Set((String(pergunta).match(/https?:\/\/[^\s<>"')\]]+/g) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))].slice(0, 2);
+
+/** Pergunta sobre o próprio app: mapa das telas e botões para abrir. */
+async function rotaAjuda(c) {
+  c.ui.etapa('escrever', { semPesquisa: true });
+  const { sis: base, atalhos } = ajuda.prompt(c.pergunta, acharModelo(cfg.modelo)?.nome);
+  const sis = c.comResumo(base);
+  const r = await conversar(
+    [{ role: 'system', content: sis }, ...c.hist(sis, 700, 2, 600), { role: 'user', content: c.pergunta }],
+    c.final({ maxTokens: 700, temperatura: 0.3, aoToken: c.ui.texto }),
+  );
+  return { ...r, fontes: [], atalhos, tipo: 'ajuda' };
+}
+
+/** Link na pergunta: lê a página (ou assiste ao vídeo do YouTube) e responde com ela. */
+async function rotaLink(c) {
+  const { ui, imagens } = c;
+  const links = linksDa(c.pergunta);
+  const lidos = [];
+  const videos = [];
+  ui.etapa('ler', { paginas: links.map((url) => ({ url, site: dominio(url) })) });
+  for (const url of links) {
+    try {
+      if (youtube.ehYoutube(url)) {
+        // YouTube: legenda com horários, descrição e comentários (sem legenda, o Gemma ouve o áudio)
+        const v = await youtube.assistir(url, { transcrever, ui });
+        lidos.push({ nome: v.nome, texto: v.texto, url: v.url });
+        videos.push(v);
+        ui.etapa('pagina', { url, ok: true });
+        continue;
+      }
+      const p = await ler({ url, site: dominio(url), titulo: url });
+      lidos.push({ nome: p.titulo || dominio(url), texto: `${url}\n${p.data ? `Publicado em ${p.data}\n` : ''}\n${p.trechos.join('\n\n')}`, url });
+      ui.etapa('pagina', { url, ok: true });
+    } catch (e) {
+      console.warn('[agente] não abriu o link', url, e);
+      ui.etapa('pagina', { url, ok: false });
+      if (youtube.ehYoutube(url)) return { texto: `Não consegui abrir esse vídeo: ${e.message || e}`, fontes: [] };
+    }
+  }
+  if (lidos.length) {
+    const doc = await fontesDosDocumentos(lidos, c.pergunta, c.contexto, imagens.length, ui);
+    doc.fontes = doc.fontes.map((f, i) => {
+      const v = videos.find((x) => x.url === lidos[i]?.url);
+      return v ? { ...f, ...v.fonte } : { ...f, url: lidos[i]?.url || f.url, site: dominio(lidos[i]?.url || '') || f.site };
+    });
+    ui.etapa('escrever', { documentos: lidos.length });
+    const sis = c.comResumo(DOCUMENTOS(doc.bloco, imagens.length, doc.geral, doc.notas));
+    const r = await conversar(
+      [{ role: 'system', content: sis }, ...c.hist(sis, doc.geral ? 2600 : 1500, 4, 900), { role: 'user', content: c.pergunta }],
+      c.final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
+    );
+    // um vídeo só: "[4:32]" na resposta abre o vídeo naquele ponto
+    const texto = videos.length === 1 && lidos.length === 1 ? youtube.linkarHorarios(semPreambulo(r.texto), videos[0].url) : semPreambulo(r.texto);
+    return { ...r, texto, fontes: doc.fontes, tipo: 'link' };
+  }
+  // o site bloqueou a leitura (Amazon e outras lojas bloqueiam robôs): pesquisa pelo nome que está no link
+  const nomes = links.filter((u) => !youtube.ehYoutube(u)).map(nomeDoLink).filter(Boolean);
+  if (!nomes.length) return null;
+  let resto = String(c.pergunta);
+  for (const u of links) resto = resto.replace(u, '').trim();
+  return { reescrever: `${resto || 'O que é este produto, principais características e preço'}: ${nomes.join('; ')}` };
+}
+
+/** Anexos: imagem → o modelo olha direto; arquivos → viram as fontes (sem web). */
+async function rotaAnexo(c) {
+  const { ui, imagens, documentos, pergunta } = c;
+  const doc = documentos.length ? await fontesDosDocumentos(documentos, pergunta, c.contexto, imagens.length, ui) : { bloco: '', fontes: [] };
+  let ocrs = '';
+  if (imagens.length) {
+    ui.etapa('ver', { imagens: imagens.length });
+    const lidos = await Promise.all(imagens.map((x) => visao.lerTextoDaFoto(x)));
+    ocrs = lidos.map((t, i) => (t ? `Imagem ${i + 1}: ${t}` : '')).filter(Boolean).join('\n');
+  }
+  ui.etapa('escrever', { documentos: doc.fontes.length, imagens: imagens.length });
+  const extraOcr = ocrs ? `\n\nTexto lido nas imagens por um leitor automático (pode ter pequenos erros; use para ler marcas, números e documentos com precisão):\n${ocrs}` : '';
+  const sis = c.comResumo((imagens.length && !doc.bloco ? VISAO : DOCUMENTOS(doc.bloco, imagens.length, doc.geral, doc.notas)) + extraOcr);
+  const r = await conversar(
+    [{ role: 'system', content: sis }, ...c.hist(sis, doc.geral ? 2600 : 1500, 4, 900), { role: 'user', content: pergunta || (imagens.length ? 'Descreva a imagem.' : 'Resuma o arquivo.') }],
+    c.final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
+  );
+  return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, tipo: 'anexo' };
+}
+
+const avisarErro = (onde) => (e) => { console.warn(`[${onde}]`, e); return null; };
+
+/**
+ * Ordem das rotas: quem vem antes ganha. quando(c) só olha o pedido (rápido, sem modelo);
+ * rodar(c) devolve a resposta, null (não serviu: segue) ou { reescrever } (troca a pergunta e segue).
+ */
+export const ROTAS = [
+  // áudio anexado (gravação, áudio do WhatsApp, música…): o Gemma 4 ouve direto
+  { nome: 'audio', quando: (c) => c.audios.length > 0, rodar: (c) => responderAudio(c.pergunta, c.audios, c) },
+  // "mostra fotos da Torre Eiffel": busca imagens na internet
+  { nome: 'imagens-web', quando: (c) => semAnexo(c) && pedidoDeImagens(c.pergunta), rodar: (c) => responderImagens(c.pergunta, c.historico, c.ui) },
+  // "onde mudo o tema?"
+  { nome: 'ajuda', quando: (c) => semAnexo(c) && ajuda.sobreOApp(c.pergunta), rodar: rotaAjuda },
+  // "me acorda às 6", "manda pro Djeison…": cartão para confirmar
+  { nome: 'acao',
+    quando: (c) => c.celular && semAnexo(c) && acoes.provavel(c.pergunta),
+    rodar: (c) => responderAcao(c.pergunta, c.historico, { ...c, conversaAtual: c.conversaId }).catch((e) => ({ texto: `Não consegui preparar isso: ${e.message || e}`, fontes: [] })) },
+  // Biblioteca ligada: conhecimento offline (se tiver algo sobre o assunto)
+  { nome: 'biblioteca', quando: (c) => c.biblioteca.length > 0 && semAnexo(c), rodar: (c) => responderBiblioteca(c.pergunta, c.historico, c.biblioteca, c).catch(avisarErro('biblioteca')) },
+  // "o que é isso?" com uma foto: identifica em etapas
+  { nome: 'identificar',
+    quando: (c) => c.imagens.length === 1 && !c.documentos.length && ehIdentificacao(c.pergunta),
+    rodar: (c) => identificar(c.pergunta, c.imagens, c.foto || c.imagens[0], c).catch(avisarErro('identificar')) },
+  // link na pergunta: lê a página em vez de buscar
+  { nome: 'link', quando: (c) => !c.documentos.length && linksDa(c.pergunta).length > 0, rodar: rotaLink },
+  { nome: 'anexo', quando: (c) => c.imagens.length > 0 || c.documentos.length > 0, rodar: rotaAnexo },
+];
+
+/** Qual rota um pedido pegaria (para os testes e para o registro de Execuções). */
+export function rotaDe({ pergunta = '', imagens = [], documentos = [], audios = [], biblioteca = [], celular = true } = {}) {
+  const c = { pergunta, imagens, documentos, audios, biblioteca, celular };
+  return ROTAS.find((r) => r.quando(c))?.nome || 'pesquisa';
 }
 
 /** Conversa por voz: a resposta vai ser OUVIDA, não lida. */
@@ -407,124 +528,13 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   };
   const tipo = tipoDoPedido(pergunta);
 
-  // áudio anexado (gravação, áudio do WhatsApp, música…): o Gemma 4 ouve direto
-  if (audios.length) {
-    const r = await responderAudio(pergunta, audios, { ui, comResumo, final, hist, contexto, imagens });
-    return { ...r, uso };
-  }
-
-  // ações no celular ("me acorda às 6", "manda pro Djeison…", "o que tenho amanhã?"): cartão para confirmar
-  // "mostra fotos da Torre Eiffel", "quero ver imagens desses setups": busca imagens na internet
-  if (!imagens.length && !documentos.length && pedidoDeImagens(pergunta)) {
-    const r = await responderImagens(pergunta, historico, ui);
-    if (r) return { ...r, uso };
-  }
-  // pergunta sobre o próprio app ("onde mudo o tema?"): responde com o mapa das telas e botões para abrir
-  if (!imagens.length && !documentos.length && ajuda.sobreOApp(pergunta)) {
-    ui.etapa('escrever', { semPesquisa: true });
-    const { sis: base, atalhos } = ajuda.prompt(pergunta, acharModelo(cfg.modelo)?.nome);
-    const sis = comResumo(base);
-    const r = await conversar(
-      [{ role: 'system', content: sis }, ...hist(sis, 700, 2, 600), { role: 'user', content: pergunta }],
-      final({ maxTokens: 700, temperatura: 0.3, aoToken: ui.texto }),
-    );
-    return { ...r, fontes: [], uso, atalhos, tipo: 'ajuda' };
-  }
-  if (celular && !imagens.length && !documentos.length && acoes.provavel(pergunta)) {
-    const r = await responderAcao(pergunta, historico, { ui, comResumo, final, hist, conversaAtual: conversaId }).catch((e) => {
-      console.warn('[ações]', e);
-      return { texto: `Não consegui preparar isso: ${e.message || e}`, fontes: [] };
-    });
-    if (r) return { ...r, uso };
-  }
-
-  // Biblioteca ligada: responde com o conhecimento offline das categorias marcadas (se tiver algo sobre o assunto)
-  if (biblioteca.length && !imagens.length && !documentos.length) {
-    const r = await responderBiblioteca(pergunta, historico, biblioteca, { ui, comResumo, final, hist, contexto }).catch((e) => {
-      console.warn('[biblioteca]', e);
-      return null;
-    });
-    if (r) return { ...r, uso };
-  }
-
-  // "o que é isso?" com uma foto: identifica em etapas (observar → hipóteses → conferir → responder)
-  if (imagens.length === 1 && !documentos.length && ehIdentificacao(pergunta)) {
-    const r = await identificar(pergunta, imagens, foto || imagens[0], { modo, ui, comResumo, final, hist }).catch((e) => {
-      console.warn('[identificar] caiu para a resposta direta', e);
-      return null;
-    });
-    if (r) return { ...r, uso };
-  }
-
-  // link na pergunta ("resuma esta página: https://…"): lê a página e responde com ela, em vez de buscar
-  const links = [...new Set((String(pergunta).match(/https?:\/\/[^\s<>"')\]]+/g) || []).map((u) => u.replace(/[.,;:!?]+$/, '')))].slice(0, 2);
-  if (links.length && !documentos.length) {
-    const lidos = [];
-    ui.etapa('ler', { paginas: links.map((url) => ({ url, site: dominio(url) })) });
-    const videos = [];
-    for (const url of links) {
-      try {
-        if (youtube.ehYoutube(url)) {
-          // YouTube: legenda com horários, descrição e comentários (sem legenda, o Gemma ouve o áudio)
-          const v = await youtube.assistir(url, { transcrever, ui });
-          lidos.push({ nome: v.nome, texto: v.texto, url: v.url });
-          videos.push(v);
-          ui.etapa('pagina', { url, ok: true });
-          continue;
-        }
-        const p = await ler({ url, site: dominio(url), titulo: url });
-        lidos.push({ nome: p.titulo || dominio(url), texto: `${url}\n${p.data ? `Publicado em ${p.data}\n` : ''}\n${p.trechos.join('\n\n')}`, url });
-        ui.etapa('pagina', { url, ok: true });
-      } catch (e) {
-        console.warn('[agente] não abriu o link', url, e);
-        ui.etapa('pagina', { url, ok: false });
-        if (youtube.ehYoutube(url)) {
-          return { texto: `Não consegui abrir esse vídeo: ${e.message || e}`, fontes: [], uso };
-        }
-      }
-    }
-    if (lidos.length) {
-      const doc = await fontesDosDocumentos(lidos, pergunta, contexto, imagens.length, ui);
-      doc.fontes = doc.fontes.map((f, i) => {
-        const v = videos.find((x) => x.url === lidos[i]?.url);
-        return v ? { ...f, ...v.fonte } : { ...f, url: lidos[i]?.url || f.url, site: dominio(lidos[i]?.url || '') || f.site };
-      });
-      ui.etapa('escrever', { documentos: lidos.length });
-      const sis = comResumo(DOCUMENTOS(doc.bloco, imagens.length, doc.geral, doc.notas));
-      const r = await conversar(
-        [{ role: 'system', content: sis }, ...hist(sis, doc.geral ? 2600 : 1500, 4, 900), { role: 'user', content: pergunta }],
-        final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
-      );
-      // um vídeo só: "[4:32]" na resposta abre o vídeo naquele ponto
-      const texto = videos.length === 1 && lidos.length === 1 ? youtube.linkarHorarios(semPreambulo(r.texto), videos[0].url) : semPreambulo(r.texto);
-      return { ...r, texto, fontes: doc.fontes, uso, tipo: 'link' };
-    }
-    // o site bloqueou a leitura (Amazon e outras lojas bloqueiam robôs): pesquisa pelo nome que está no link
-    const nomes = links.filter((u) => !youtube.ehYoutube(u)).map(nomeDoLink).filter(Boolean);
-    if (nomes.length) {
-      let resto = String(pergunta);
-      for (const u of links) resto = resto.replace(u, '').trim();
-      pergunta = `${resto || 'O que é este produto, principais características e preço'}: ${nomes.join('; ')}`;
-    }
-  }
-
-  // anexos: imagem → o modelo olha direto; arquivos → viram as fontes (sem web)
-  if (imagens.length || documentos.length) {
-    const doc = documentos.length ? await fontesDosDocumentos(documentos, pergunta, contexto, imagens.length, ui) : { bloco: '', fontes: [] };
-    let ocrs = '';
-    if (imagens.length) {
-      ui.etapa('ver', { imagens: imagens.length });
-      const lidos = await Promise.all(imagens.map((c) => visao.lerTextoDaFoto(c)));
-      ocrs = lidos.map((t, i) => (t ? `Imagem ${i + 1}: ${t}` : '')).filter(Boolean).join('\n');
-    }
-    ui.etapa('escrever', { documentos: doc.fontes.length, imagens: imagens.length });
-    const extraOcr = ocrs ? `\n\nTexto lido nas imagens por um leitor automático (pode ter pequenos erros; use para ler marcas, números e documentos com precisão):\n${ocrs}` : '';
-    const sis = comResumo((imagens.length && !doc.bloco ? VISAO : DOCUMENTOS(doc.bloco, imagens.length, doc.geral, doc.notas)) + extraOcr);
-    const r = await conversar(
-      [{ role: 'system', content: sis }, ...hist(sis, doc.geral ? 2600 : 1500, 4, 900), { role: 'user', content: pergunta || (imagens.length ? 'Descreva a imagem.' : 'Resuma o arquivo.') }],
-      final({ maxTokens: doc.geral ? 2600 : 1500, temperatura: 0.4, aoToken: ui.texto, imagens }),
-    );
-    return { ...r, texto: semPreambulo(r.texto), fontes: doc.fontes, uso, tipo: 'anexo' };
+  // rotas especiais, na ordem (a 1ª que servir responde; se devolver nada, segue para a próxima e por fim a pesquisa)
+  const c = { pergunta, historico, imagens, documentos, audios, biblioteca, celular, foto, modo, contexto, conversaId, ui, comResumo, final, hist };
+  for (const rota of ROTAS) {
+    if (!rota.quando(c)) continue;
+    const r = await rota.rodar(c);
+    if (r?.reescrever) { c.pergunta = pergunta = r.reescrever; continue; } // ex.: link bloqueado vira pesquisa pelo nome
+    if (r) return { ...r, uso, rota: rota.nome };
   }
 
   ui.etapa('entender', { tipo });

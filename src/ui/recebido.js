@@ -3,7 +3,7 @@
  * abre uma folha com o que fazer — Resumir, Explicar, Traduzir, Extrair dados, Salvar como nota,
  * Guardar na Biblioteca ou só Perguntar.
  */
-import { $, aviso, estado, ICONES } from '../estado.js';
+import { aviso, estado, ICONES } from '../estado.js';
 import { esc } from '../md.js';
 import * as bib from '../biblioteca.js';
 import { ler, dominio } from '../pesquisa.js';
@@ -12,7 +12,7 @@ import { abrirFolha, empurrar, fecharFolha } from './folha.js';
 import { novaNotaCom } from './notas.js';
 import { abrirTradutor } from './tradutor.js';
 import { abrirMangaCom } from './manga.js';
-import { Ferramentas, nativo as temNativo } from '../ferramentas.js';
+import { Ferramentas } from '../ferramentas.js';
 
 const URL_SO = /^\s*(https?:\/\/\S+)\s*$/;
 const EXTRAIR = 'Extraia os dados importantes: datas e horários, prazos, valores, nomes, telefones, e-mails, endereços, links e tarefas. Organize em tópicos curtos. Se houver um compromisso ou prazo, sugira no final criar um lembrete.';
