@@ -62,7 +62,7 @@ export async function ouvir({ aoParcial, aoFim, aoErro }) {
  * aoPronto(): o microfone abriu de verdade (hora do bip). → { texto, motivo, falou, diag }
  */
 let fraseAtual = null;
-export async function ouvirFrase({ aoPronto, aoParcial, silencioMs = 1800, continuarMs = 1400, maxMs = 30000 } = {}) {
+export async function ouvirFrase({ aoPronto, aoParcial, silencioMs = 1800, continuarMs = 1400, maxMs = 30000, esperaMs = 7000, reconhecedor = 'auto' } = {}) {
   if (!nativo) throw new Error('O ditado funciona no app instalado no celular.');
   if (!(await pedirMicrofone())) throw new Error('Permissão do microfone negada.');
   await pararFrase();
@@ -76,7 +76,7 @@ export async function ouvirFrase({ aoPronto, aoParcial, silencioMs = 1800, conti
     ouvintes.push(Nativo.addListener('ditadoParcial', (d) => { if (fraseAtual === eu && d?.texto) aoParcial?.(d.texto); }));
     ouvintes.push(Nativo.addListener('ditadoFim', (d) => fim({ texto: d?.texto || '', motivo: d?.motivo || '', falou: !!d?.falou, diag: d?.diag || [] })));
     ouvindo = true;
-    Nativo.ditadoIniciar({ silencioMs, continuarMs, maxMs }).catch((e) => { fraseAtual = null; ouvindo = false; soltar(); reject(e); });
+    Nativo.ditadoIniciar({ silencioMs, continuarMs, maxMs, esperaMs, reconhecedor }).catch((e) => { fraseAtual = null; ouvindo = false; soltar(); reject(e); });
   });
 }
 

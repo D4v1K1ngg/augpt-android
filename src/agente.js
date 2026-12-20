@@ -12,6 +12,7 @@
 import { cfg, acharModelo } from './estado.js';
 import * as ajuda from './ajuda.js';
 import * as youtube from './youtube.js';
+import * as rapidas from './rapidas.js';
 import { nativo as ehNativo } from './ferramentas.js';
 import { conversar } from './motor.js';
 import { buscar, escolher, ler, dominio, notasPorPalavras, emTrechos, buscarImagens } from './pesquisa.js';
@@ -124,10 +125,13 @@ const FORCA_PESQUISA = /\b([a-z]{1,6}[- ]?\d{1,5}[a-z]{0,4}|\d{2,5}[a-z]{1,3})\b
 
 const PARECE_PESQUISA = /\b(melhor|melhores|preco|quanto custa|vale a pena|comparar|versus|vs|noticia|hoje|agora|atual|lancament\w*|review|especifica\w*|onde comprar|clima|previsao|quem e|quando|202\d)\b/;
 
-export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '') {
+export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '', { leve = false } = {}) {
   if (modo === 'nunca') return { pesquisar: false, consultas: [] };
   let plano = null;
-  try {
+  // modelos leves (450M–2B) não seguem o formato do planejador (repetiam o próprio prompt como busca):
+  // decide por regras e busca com as palavras da pessoa
+  if (leve) plano = { pesquisar: PARECE_PESQUISA.test(sem(pergunta)), consultas: [] };
+  else try {
     const { texto } = await conversar(
       [{ role: 'system', content: PLANEJADOR(prof.consultas, tipo) + (resumo ? `\n\nResumo da conversa até aqui:\n${resumo.slice(0, 1200)}` : '') }, ...historicoCurto(historico, 2, 500), { role: 'user', content: pergunta }],
       { maxTokens: 140, temperatura: 0.2 },
@@ -136,7 +140,7 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
   } catch (e) {
     console.warn('[agente] planejador falhou', e);
   }
-  let consultas = (Array.isArray(plano?.consultas) ? plano.consultas : []).map((c) => String(c).trim()).filter((c) => c.length > 2);
+  let consultas = (Array.isArray(plano?.consultas) ? plano.consultas : []).map((c) => String(c).trim()).filter((c) => c.length > 2 && !consultaEstranha(c));
   let pesquisar = plano ? !!plano.pesquisar : PARECE_PESQUISA.test(sem(pergunta));
   if (modo === 'sempre' || tipo === 'novidade') pesquisar = true;
   if (modo === 'auto' && (['produto', 'guia'].includes(tipo) || FORCA_PESQUISA.test(sem(pergunta)))) pesquisar = true;
@@ -153,6 +157,16 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
   const vistas = new Set();
   consultas = consultas.filter((c) => { const k = sem(c).replace(/\W+/g, ' ').trim(); if (vistas.has(k)) return false; vistas.add(k); return true; });
   return { pesquisar: true, consultas: consultas.slice(0, prof.consultas + 1) };
+}
+
+/** Consulta que é pedaço do prompt ou modelo de exemplo ("[sua localização]", "mensagem do usuário"…). */
+export const consultaEstranha = (c) => /\[[^\]]*\]|mensagem do usu[aá]rio|pesquisa na internet\?|\bjson\b|"pesquisar"|consultas?:/i.test(c);
+
+/** Corta o que for o prompt vazando na resposta (modelos pequenos às vezes continuam escrevendo as regras). */
+export function semVazamento(t) {
+  const s = String(t || '');
+  const m = s.search(/\n\s*(#{1,3}\s*Regras|Regras:\s*\n|-\s*Comece DIRETO|FONTES:\s*\n|Hoje é [^\n]*\nResponda em português)/);
+  return (m > 0 ? s.slice(0, m) : s).trim();
 }
 
 /* ------------------------------ 2. buscar e ler ------------------------------ */
@@ -345,6 +359,12 @@ ${REGRAS_DO_TIPO[tipo] || ''}
 FONTES:
 ${fontes}`;
 
+/** Para modelos leves e para a voz: poucas regras (o 450M copiava as regras longas na resposta). */
+const ESCRITOR_CURTO = (fontes, voz) => `Você é o AuGPT. Hoje é ${hoje()}. Responda em português do Brasil, direto, usando só os TEXTOS abaixo (lidos agora na internet).${voz ? ' Responda em 1 a 3 frases, sem listas e sem números entre colchetes.' : ' Cite com [1], [2] depois de cada fato.'} Se os textos não responderem, diga que não achou.
+
+TEXTOS:
+${fontes}`;
+
 const CONVERSA = `Você é o AuGPT, assistente pessoal rodando localmente no celular do usuário (sem internet nesta resposta). Hoje é ${hoje()}.
 Responda em português do Brasil, de forma direta e útil, sem se apresentar. Se a pergunta depender de informação atual ou de um produto que você não conhece bem, diga o que sabe e deixe claro o que pode estar desatualizado; não peça para o usuário ligar nada.`;
 
@@ -456,6 +476,8 @@ const avisarErro = (onde) => (e) => { console.warn(`[${onde}]`, e); return null;
  * rodar(c) devolve a resposta, null (não serviu: segue) ou { reescrever } (troca a pergunta e segue).
  */
 export const ROTAS = [
+  // "que horas são", "que dia é hoje", "previsão do tempo amanhã": responde na hora, sem o modelo
+  { nome: 'rapida', quando: (c) => semAnexo(c) && !c.audios.length && !!rapidas.tipoRapido(c.pergunta), rodar: (c) => rapidas.responder(c.pergunta) },
   // áudio anexado (gravação, áudio do WhatsApp, música…): o Gemma 4 ouve direto
   { nome: 'audio', quando: (c) => c.audios.length > 0, rodar: (c) => responderAudio(c.pergunta, c.audios, c) },
   // "mostra fotos da Torre Eiffel": busca imagens na internet
@@ -492,7 +514,7 @@ const FALADA = `A pessoa está conversando por VOZ: a sua resposta vai ser lida 
 - O texto veio de um ditado e pode ter palavras trocadas ou faltando: entenda pelo sentido mais provável. Se não der para entender, pergunte numa frase curta o que a pessoa quis dizer, sem inventar.
 - A pessoa pode te chamar de "Jarvis" (é a palavra que acorda você): é com você mesmo, o AuGPT. Não comente o nome.`;
 
-export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false, bloqueado = false } = {}, ui) {
+export async function responder(pergunta, historico, { modo = 'auto', profundidade = 'normal', contexto = 8192, resumo = '', imagens = [], documentos = [], pensar = false, geracao = {}, foto = '', celular = true, biblioteca = [], audios = [], conversaId = '', voz = false, bloqueado = false, leve = false } = {}, ui) {
   const prof = { ...(PROFUNDIDADE[profundidade] || PROFUNDIDADE.normal) };
   // contexto pequeno (modelos leves, 4096): trechos menores para caber pedido + fontes + resposta
   if (contexto <= 4096) { prof.porPagina = Math.min(prof.porPagina, 1000); prof.paginas = Math.min(prof.paginas, 3); }
@@ -541,7 +563,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   }
 
   ui.etapa('entender', { tipo });
-  const plano = await planejar(pergunta, historico, modo, prof, tipo, [resumo, memo && `Sobre o usuário:\n${memo}`].filter(Boolean).join('\n\n'));
+  const plano = await planejar(pergunta, historico, modo, prof, tipo, [resumo, memo && `Sobre o usuário:\n${memo}`].filter(Boolean).join('\n\n'), { leve });
 
   if (!plano.pesquisar) {
     ui.etapa('escrever', { semPesquisa: true });
@@ -550,7 +572,7 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
       [{ role: 'system', content: sis }, ...hist(sis, 1200), { role: 'user', content: pergunta }],
       final({ maxTokens: 1200, temperatura: 0.7, aoToken: ui.texto }),
     );
-    return { ...r, fontes: [], uso };
+    return { ...r, texto: semVazamento(r.texto), fontes: [], uso };
   }
 
   // produto: fotos do item em paralelo com a pesquisa (como no AuGPT do PC)
@@ -601,13 +623,13 @@ export async function responder(pergunta, historico, { modo = 'auto', profundida
   }
 
   ui.etapa('escrever', { fontes: fontes.length, comSentido: escolha.comSentido });
-  const sis = comResumo(ESCRITOR(blocoFontes, tipo));
+  const sis = comResumo(leve || voz ? ESCRITOR_CURTO(blocoFontes, voz) : ESCRITOR(blocoFontes, tipo));
   const r = await conversar(
     [{ role: 'system', content: sis }, ...hist(sis, 1500, 2, 800), { role: 'user', content: pergunta }],
     final({ maxTokens: 1500, temperatura: 0.5, aoToken: ui.texto }),
   );
   const fotos = fotosProduto ? await Promise.race([fotosProduto, new Promise((ok) => setTimeout(() => ok(null), 4000))]) : null;
-  return { ...r, texto: semPreambulo(r.texto), fontes, consultas: consultasFeitas, tipo, uso, ...(fotos ? { imagensWeb: [fotos] } : {}) };
+  return { ...r, texto: semVazamento(semPreambulo(r.texto)), fontes, consultas: consultasFeitas, tipo, uso, ...(fotos ? { imagensWeb: [fotos] } : {}) };
 }
 
 /* ------------------------------ anexos ------------------------------ */

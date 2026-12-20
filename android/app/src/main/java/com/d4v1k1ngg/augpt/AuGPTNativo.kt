@@ -261,7 +261,8 @@ class AuGPTNativo : Plugin() {
     fun vadIniciar(call: PluginCall) {
         if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) return call.reject("sem permissão do microfone")
         vadPararInterno()
-        val margem = when (call.getString("sensibilidade") ?: "media") { "alta" -> 7.0; "baixa" -> 16.0; else -> 11.0 }
+        // margens maiores: com 7–11 dB o eco da própria voz do AuGPT disparava (relatório de 20/12)
+        val margem = when (call.getString("sensibilidade") ?: "media") { "alta" -> 11.0; "baixa" -> 20.0; else -> 15.0 }
         vadRodando = true
         val linha = Thread {
             val taxa = 16000
@@ -287,12 +288,12 @@ class AuGPTNativo : Plugin() {
                     for (i in 0 until n) soma += quadro[i].toDouble() * quadro[i]
                     val db = 10 * kotlin.math.log10(soma / n / (32768.0 * 32768.0) + 1e-10)
                     if (aprendidos < 30) { fundo = if (aprendidos == 0) db else fundo * 0.85 + db * 0.15; aprendidos++; continue }
-                    val limiar = maxOf(fundo + margem, -42.0)
+                    val limiar = maxOf(fundo + margem, -36.0)
                     if (db > limiar) { acima++; falhas = 0 } else {
-                        if (acima > 0 && ++falhas > 3) { acima = 0; falhas = 0 }
+                        if (acima > 0 && ++falhas > 4) { acima = 0; falhas = 0 }
                         fundo = fundo * 0.97 + db * 0.03 // o fundo acompanha devagar (fala do AuGPT varia)
                     }
-                    if (acima >= 15) { // ~0,3 s de fala
+                    if (acima >= 30) { // ~0,6 s de fala contínua (tosse, eco e palavra solta não contam)
                         notifyListeners("vadFala", JSObject().put("db", db).put("fundo", fundo))
                         acima = 0
                         vadRodando = false
@@ -334,7 +335,8 @@ class AuGPTNativo : Plugin() {
         if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             return call.reject("Permissão do microfone negada.")
         if (!android.speech.SpeechRecognizer.isRecognitionAvailable(context)) return call.reject("Reconhecimento de voz indisponível. Instale/ative o app Google.")
-        ditado.iniciar(call.getInt("silencioMs", 1800)!!, call.getInt("continuarMs", 1400)!!, call.getInt("maxMs", 30000)!!)
+        ditado.preferido = call.getString("reconhecedor")?.takeIf { it.isNotBlank() && it != "auto" }
+        ditado.iniciar(call.getInt("silencioMs", 1800)!!, call.getInt("continuarMs", 1400)!!, call.getInt("maxMs", 30000)!!, call.getInt("esperaMs", 7000)!!)
         call.resolve()
     }
 
@@ -468,11 +470,11 @@ class AuGPTNativo : Plugin() {
         }
     }
 
-    /** { consulta: [ids], textos: [[ids], ...] } → { notas: [cosseno, ...] } */
-    @PluginMethod
     /** Núcleos para o EmbeddingGemma: todos menos 2 (para a interface e o áudio), até 6. */
     private fun threadsEmbed() = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
 
+    /** { consulta: [ids], textos: [[ids], ...] } → { notas: [cosseno, ...] } */
+    @PluginMethod
     fun embedPontuar(call: PluginCall) {
         val consulta = call.getArray("consulta") ?: return call.reject("sem consulta")
         val textos = call.getArray("textos") ?: return call.reject("sem textos")

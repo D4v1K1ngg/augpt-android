@@ -207,6 +207,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- AuGPT: microfone para o ditado por voz -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- previsão do tempo da cidade onde você está (aproximada) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- segundo plano: notificação enquanto responde e aviso de resposta pronta -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -246,6 +249,7 @@
 
     <!-- Android 11+: o app precisa declarar que procura o reconhecedor de voz e o leitor de texto -->
     <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
         <package android:name="com.termux" />
         <intent>
             <action android:name="android.speech.RecognitionService" />

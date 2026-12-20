@@ -1110,7 +1110,7 @@ async function enviar(texto) {
       pensar: !!cfg.pensar, geracao: geracaoDe(modeloAtual()), celular: cfg.acoesCelular !== false,
       biblioteca: cfg.bibliotecaLigada ? await bib.ativas() : [],
       audios: audiosPend.map((a) => ({ nome: a.nome, pedacos: a.pedacos, duracao: a.duracao, duracaoTxt: a.duracaoTxt, reuniao: !!a.reuniao })),
-      conversaId: atual.id, voz: modoVoz.ativo, bloqueado: modoVoz.ativo && modoVoz.bloqueio,
+      conversaId: atual.id, voz: modoVoz.ativo, bloqueado: modoVoz.ativo && modoVoz.bloqueio, leve: !!modeloAtual()?.leve,
     }, {
       etapa: (n, d) => { cockpit.etapa(n, d); segundoPlano.etapa(n); registro.etapa(n, d); pipo.etapa(n); },
       pensamento: (t) => {
@@ -1411,9 +1411,11 @@ const modoVoz = {
     let pronto = false;
     this.pararEscuta = () => pararFrase('tocou');
     const r = await ouvirFrase({
-      aoPronto: () => { pronto = true; this.estado('Ouvindo…', this.dicaOuvindo || ''); if (!this.interrompido) som('ouvindo'); },
+      aoPronto: () => { pronto = true; this.estado('Ouvindo…', this.dicaOuvindo || ''); if (!this.interrompido && !this.vazios) som('ouvindo'); },
       aoParcial: (t) => { $('vozTexto').textContent = t; },
       silencioMs: cfg.vozSilencioMs || 1800,
+      esperaMs: this.vazios ? 12000 : 7000,
+      reconhecedor: cfg.vozReconhecedor || 'auto',
     }).catch((e) => ({ texto: '', motivo: `erro: ${e.message || e}`, diag: [] }));
     this.pararEscuta = null;
     const limpo = semPalavraDeAtivacao(r.texto);
@@ -1427,9 +1429,13 @@ const modoVoz = {
   vigiarInterrupcao() {
     if (this.vigiando || cfg.interromperFalando === false || !motor.nativo) return;
     this.vigiando = true;
-    Nativo.vadIniciar({ sensibilidade: cfg.sensibilidadeInterromper || 'media' })
-      .then(() => Nativo.addListener('vadFala', async () => {
+    // espera a voz do AuGPT firmar antes de aprender o "fundo" (no começo o eco confundia o detector)
+    const t0 = Date.now();
+    new Promise((r) => setTimeout(r, 700))
+      .then(() => (this.vigiando ? Nativo.vadIniciar({ sensibilidade: cfg.sensibilidadeInterromper || 'media' }) : Promise.reject(new Error('parou'))))
+      .then(() => Nativo.addListener('vadFala', async (d) => {
         if (!this.vigiando) return;
+        registro.voz({ origem: this.origem || 'botao', motivo: 'interrompeu (detectou fala enquanto o AuGPT falava)', duracaoMs: Date.now() - t0, diag: [{ ms: Date.now() - t0, e: 'vadFala', d }] });
         this.interrompido = true;
         this.pararVigia();
         this.fala?.cancelar();
@@ -1506,16 +1512,19 @@ const modoVoz = {
   },
   async ciclo() {
     let vazios = 0;
+    this.vazios = 0;
     while (this.ativo) {
       if (this.pausado) { await new Promise((r) => setTimeout(r, 300)); continue; }
       this.estado('Abrindo o microfone…');
       const fala = (await this.ouvirUma()).trim();
       if (!this.ativo) break;
       if (!fala) {
-        if (++vazios >= 3) { this.pausado = true; $('vozPausar').textContent = 'Continuar'; this.estado('Pausado', 'Toque em Continuar para falar de novo.'); }
+        this.vazios = ++vazios;
+        if (vazios >= 3) { this.pausado = true; $('vozPausar').textContent = 'Continuar'; this.estado('Pausado', 'Toque em Continuar para falar de novo.'); }
         continue;
       }
       vazios = 0;
+      this.vazios = 0;
       if (/^(sair|tchau|encerrar|parar|desligar)( do modo voz)?\.?$/i.test(fala)) { this.fechar(); break; }
       // celular bloqueado: ações e coisas pessoais só depois de desbloquear (digital/PIN)
       if (this.bloqueio && pedidoPessoal(fala)) {

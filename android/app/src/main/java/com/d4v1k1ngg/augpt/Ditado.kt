@@ -39,26 +39,39 @@ class Ditado(private val ctx: Context, private val emitir: (String, JSONObject) 
     private val diag = JSONArray()
     private var fimContinuar: Runnable? = null
     private var fimMax: Runnable? = null
+    private var esperaMs = 7000          // sem ninguém falar: reabre quieto até este tempo
+    private var reaberturas = 0
+    private var jaAvisouPronto = false
+    private var alvoAtual: ComponentName? = null
 
     private fun marca(evento: String, extra: Any? = null) {
         diag.put(JSONObject().put("ms", SystemClock.elapsedRealtime() - t0).put("e", evento).apply { if (extra != null) put("d", extra) })
     }
 
     private fun motor(): ComponentName? {
-        // se o AuGPT é o assistente padrão, o reconhecedor padrão é o nosso repasse: vai direto ao Google
+        // se o AuGPT é o assistente padrão, o reconhecedor padrão é o nosso repasse: vai direto a um de verdade.
+        // O do app Google (online) respeita o tempo de silêncio; o do "Android System Intelligence" (no aparelho)
+        // encerra cedo, então fica por último.
         val lista = ctx.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
             .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
             .filter { it.packageName != ctx.packageName }
-        return lista.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
-            ?: lista.firstOrNull { it.packageName.startsWith("com.google") }
+        marca("reconhecedores", JSONArray(lista.map { it.flattenToShortString() }))
+        val pref = preferido
+        return lista.firstOrNull { pref != null && it.packageName == pref }
+            ?: lista.firstOrNull { it.packageName == "com.google.android.googlequicksearchbox" }
+            ?: lista.firstOrNull { it.packageName.startsWith("com.google") && it.packageName != "com.google.android.as" }
+            ?: lista.firstOrNull { it.packageName != "com.google.android.as" }
             ?: lista.firstOrNull()
     }
 
-    fun iniciar(silencio: Int, continuar: Int, maximo: Int) = main.post {
+    /** Pacote escolhido em Ajustes (null = automático). */
+    var preferido: String? = null
+
+    fun iniciar(silencio: Int, continuar: Int, maximo: Int, espera: Int = 7000) = main.post {
         pararAgora("novo")
         ativo = true
-        juntado = ""; parcial = ""; falouAlgo = false; emContinuacao = false; tentativasOcupado = 0
-        silencioMs = silencio; continuarMs = continuar; maxMs = maximo
+        juntado = ""; parcial = ""; falouAlgo = false; emContinuacao = false; tentativasOcupado = 0; reaberturas = 0; jaAvisouPronto = false; alvoAtual = null
+        silencioMs = silencio; continuarMs = continuar; maxMs = maximo; esperaMs = espera
         while (diag.length() > 0) diag.remove(0)
         t0 = SystemClock.elapsedRealtime()
         marca("inicio", JSONObject().put("silencioMs", silencio).put("continuarMs", continuar))
@@ -66,13 +79,18 @@ class Ditado(private val ctx: Context, private val emitir: (String, JSONObject) 
         abrir()
     }
 
-    private fun abrir() {
+    /** novo = cria outro reconhecedor (depois de erro); senão reaproveita (reabrir na hora, sem perder fala). */
+    private fun abrir(novo: Boolean = false) {
         if (!ativo) return
-        rec?.destroy()
-        val alvo = motor()
-        rec = (if (alvo != null) SpeechRecognizer.createSpeechRecognizer(ctx, alvo) else SpeechRecognizer.createSpeechRecognizer(ctx)).apply {
-            setRecognitionListener(ouvinte)
+        if (novo || rec == null) {
+            rec?.destroy()
+            if (alvoAtual == null || novo) alvoAtual = motor()
+            val alvo = alvoAtual
+            rec = (if (alvo != null) SpeechRecognizer.createSpeechRecognizer(ctx, alvo) else SpeechRecognizer.createSpeechRecognizer(ctx)).apply {
+                setRecognitionListener(ouvinte)
+            }
         }
+        val alvo = alvoAtual
         val i = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
@@ -89,7 +107,7 @@ class Ditado(private val ctx: Context, private val emitir: (String, JSONObject) 
     private val ouvinte = object : RecognitionListener {
         override fun onReadyForSpeech(p: Bundle?) {
             marca("pronto")
-            if (!emContinuacao) emitir("ditadoPronto", JSONObject())
+            if (!emContinuacao && !jaAvisouPronto) { jaAvisouPronto = true; emitir("ditadoPronto", JSONObject()) }
         }
         override fun onBeginningOfSpeech() {
             marca("comecouFala")
@@ -116,21 +134,29 @@ class Ditado(private val ctx: Context, private val emitir: (String, JSONObject) 
             emContinuacao = true
             emitir("ditadoParcial", JSONObject().put("texto", juntado))
             fimContinuar = Runnable { marca("semContinuacao"); encerrar("silencio") }.also { main.postDelayed(it, continuarMs.toLong()) }
-            main.post { abrir() }
+            main.postDelayed({ abrir() }, 40)
         }
         override fun onError(e: Int) {
             marca("erro", e)
+            val passou = SystemClock.elapsedRealtime() - t0
             when (e) {
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT -> {
-                    if (tentativasOcupado++ < 3) { main.postDelayed({ abrir() }, 350); return }
-                    encerrar("ocupado")
+                // 5 cliente, 8 ocupado, 11 desconectou (comum ao reabrir rápido demais): outro reconhecedor, de novo
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_CLIENT, 11 -> {
+                    if (tentativasOcupado++ < 4) { main.postDelayed({ abrir(novo = true) }, 250); return }
+                    encerrar(if (juntado.isNotBlank() || parcial.isNotBlank()) "silencio" else "ocupado")
                 }
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> {
-                    // numa continuação: só esperou e ninguém falou → encerra com o que já tem
-                    if (emContinuacao && fimContinuar != null) return
+                    // numa continuação: o tempo de espera (fimContinuar) decide; reabre para pegar o resto
+                    if (emContinuacao && fimContinuar != null) { main.postDelayed({ abrir(novo = true) }, 60); return }
+                    // ninguém falou ainda: reabre quieto até "esperaMs" (antes encerrava em 1,6 s e bipava de novo)
+                    if (!falouAlgo && juntado.isBlank() && passou < esperaMs && reaberturas++ < 12) {
+                        marca("reabrirQuieto")
+                        main.postDelayed({ abrir(novo = true) }, 60)
+                        return
+                    }
                     encerrar(if (juntado.isNotBlank() || parcial.isNotBlank()) "silencio" else "sem fala")
                 }
-                else -> encerrar("erro $e")
+                else -> encerrar(if (juntado.isNotBlank() || parcial.isNotBlank()) "silencio" else "erro $e")
             }
         }
         override fun onEvent(t: Int, p: Bundle?) {}

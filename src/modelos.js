@@ -98,7 +98,7 @@ export const MODELOS = [
     leve: true,
     ctxMax: 4096,
     nome: 'MiniCPM5 1B',
-    desc: 'O mais leve de texto: bom quando o celular está com pouca memória livre.',
+    desc: 'Experimental: nos testes às vezes repete a pergunta em vez de responder (o formato de conversa do arquivo não bate). Prefira o LFM2.5 1.2B.',
     // a versão da litert-community tem só 1024 tokens de entrada (não cabe o pedido do AuGPT): esta tem 4096
     arquivo: 'MiniCPM5-1B-4k.litertlm',
     url: `${HF}/Tdamre/MiniCPM5-1B-litert-lm/resolve/main/MiniCPM5-1B.litertlm`,
