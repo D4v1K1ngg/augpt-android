@@ -119,17 +119,31 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; TITULO="AuGPT Android $GITHUB_REF_NAME"; EXTRA=""; else TAG=ultima; TITULO="AuGPT Android — última versão"; EXTRA="--prerelease"; fi
-          NOTAS="Versão $AUGPT_VERSAO. Baixe o **otimizado** para celulares recentes (com i8mm, ex.: S26 Ultra) ou o **genérico** para os demais."
+          # "ultima" é a versão normal (não pré-lançamento): assim aparece como "Latest" na página do repositório
+          if [ "$GITHUB_REF_TYPE" = tag ]; then TAG="$GITHUB_REF_NAME"; TITULO="AuGPT Android $GITHUB_REF_NAME"; else TAG=ultima; TITULO="AuGPT Android — última versão"; fi
+          NOTAS="Versão $AUGPT_VERSAO. Baixe o **otimizado** para celulares recentes (com i8mm, ex.: S26 Ultra) ou o **genérico** para os demais.
+
+          Links fixos (sempre a versão mais nova):
+          - [AuGPT-otimizado.apk](https://github.com/$GITHUB_REPOSITORY/releases/download/ultima/AuGPT-otimizado.apk)
+          - [AuGPT-generico.apk](https://github.com/$GITHUB_REPOSITORY/releases/download/ultima/AuGPT-generico.apk)"
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TITULO" --notes "$NOTAS" $EXTRA || true
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TITULO" --notes "$NOTAS" --latest || true
           fi
-          if [ "$TAG" = ultima ]; then
-            gh release edit ultima --notes "$NOTAS" || true
-            # tira o APK anterior desta variante (o nome muda a cada versão)
-            for a in $(gh release view ultima --json assets -q '.assets[].name' | grep -- "-${{ matrix.variante }}.apk" || true); do gh release delete-asset ultima "$a" -y || true; done
-          fi
+          # 1º sobe o novo (nunca fica um momento sem APK para baixar), depois tira os antigos desta variante
           gh release upload "$TAG" saida/*.apk --clobber
+          cp saida/*.apk "saida/AuGPT-${{ matrix.variante }}.apk.fixo"
+          if [ "$TAG" = ultima ]; then
+            mv "saida/AuGPT-${{ matrix.variante }}.apk.fixo" "saida/AuGPT-${{ matrix.variante }}.apk"
+            gh release upload ultima "saida/AuGPT-${{ matrix.variante }}.apk" --clobber
+            rm "saida/AuGPT-${{ matrix.variante }}.apk"
+            ATUAL="AuGPT-$AUGPT_VERSAO-${{ matrix.variante }}.apk"
+            for a in $(gh release view ultima --json assets -q '.assets[].name' | grep -E -- "^AuGPT-.+-${{ matrix.variante }}\.apk$" || true); do
+              [ "$a" = "$ATUAL" ] || gh release delete-asset ultima "$a" -y || true
+            done
+            gh release edit ultima --notes "$NOTAS" --prerelease=false --latest || true
+          else
+            rm -f "saida/AuGPT-${{ matrix.variante }}.apk.fixo"
+          fi
           # manifesto que o app lê para se atualizar sozinho (um por variante)
           APK=$(ls saida/*.apk | head -1); NOME=$(basename "$APK")
           printf '{"versao":"%s","codigo":%s,"commit":"%s","data":"%s","variante":"%s","arquivo":"%s","url":"https://github.com/%s/releases/download/%s/%s","tamanho":%s,"sha256":"%s"}\n' \
