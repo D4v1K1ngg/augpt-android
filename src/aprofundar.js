@@ -57,7 +57,7 @@ export function pedido(tipo, original) {
     return { pergunta: 'Resuma a sua última resposta em até 3 frases, com o essencial.', opcoes: { modo: 'nunca', semRotas: true }, rotulo: 'Resumindo' };
   }
   return {
-    pergunta: `Aprofunde o tema da pergunta "${o}". Vá além da resposta anterior: contexto, como funciona por dentro, exemplos concretos, números importantes e curiosidades. Organize em partes curtas.`,
+    pergunta: `Aprofunde o tema da pergunta "${o}". A resposta anterior pode estar incompleta ou errada: corrija o que for preciso. Se algum nome estiver escrito errado (erro de digitação ou do ditado), use o nome certo. Explique em partes curtas: contexto, o que aconteceu ou como funciona, exemplos concretos e curiosidades.`,
     opcoes: { modo: 'nunca', semRotas: true },
     rotulo: 'Aprofundando',
   };

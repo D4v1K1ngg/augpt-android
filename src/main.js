@@ -210,15 +210,18 @@ document.addEventListener('click', (e) => { if (!e.target.closest('#menuModo')) 
 /* ------------------------------ modelo ------------------------------ */
 
 estado.garantirModelo = () => garantirModelo(); // a Biblioteca usa para escrever descrições
-async function garantirModelo(outro = null) {
+let carregadoSoTexto = null; // id do modelo carregado só com texto (reforço): para fotos/áudio precisa recarregar
+/** soTexto: sem visão e áudio (o reforço carrega mais rápido e o MTP sobe; antes a visão derrubava o MTP e custava ~30 s). */
+async function garantirModelo(outro = null, { soTexto = false } = {}) {
   const m = outro || modeloAtual();
   if (!m) { abrirSeletor(); throw new Error('Escolha um modelo para começar.'); }
   if (!(await motor.baixado(m))) { abrirAjustes('modelos'); throw new Error(`O ${m.nome} ainda não foi baixado.`); }
-  if (motor.modeloCarregado() === m.id) return;
+  if (motor.modeloCarregado() === m.id && (soTexto || carregadoSoTexto !== m.id)) return;
   estado.carregando = true;
   atualizarTopo();
   try {
-    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp, visao: cfg.visao !== false, detalheImagem: cfg.detalheImagem || 1120, audio: cfg.ouvirAudio !== false });
+    carregadoSoTexto = soTexto ? m.id : null;
+    await motor.carregar(m, { threads: cfg.threads, contexto: cfg.contexto, gpu: cfg.gpu, mtp: cfg.mtp, visao: !soTexto && cfg.visao !== false, detalheImagem: cfg.detalheImagem || 1120, audio: !soTexto && cfg.ouvirAudio !== false, forcar: motor.modeloCarregado() === m.id });
   } finally {
     estado.carregando = false;
     atualizarTopo();
@@ -1032,7 +1035,7 @@ function blocoOferta(m) {
     if (!tipo || estado.gerando) return;
     m.oferta.usada = true;
     d.remove();
-    enviar({ aprofundar: 'Aprofunde', pesquisar: 'Pesquise mais', resumir: 'Resuma' }[tipo], { extra: { tipo, original: m.oferta.pergunta } });
+    enviar({ aprofundar: 'Aprofunde', pesquisar: 'Pesquise mais', resumir: 'Resuma' }[tipo], { extra: { tipo, original: m.oferta.pergunta, anterior: m } });
   };
   return d;
 }
@@ -1050,9 +1053,16 @@ async function respostaDireta(pergunta, texto) {
 
 /** Com um modelo leve em uso: o maior já baixado para aprofundar/pesquisar (null se não tiver). */
 async function modeloDeReforco() {
+  const escolha = cfg.modeloReforco || 'auto';
+  if (escolha === 'nenhum') return { modelo: null, motivo: 'desligado em Ajustes' };
+  if (!modeloAtual()?.leve) return { modelo: null, motivo: 'o modelo atual já não é leve' };
   const baixados = new Set();
-  for (const x of todosModelos().filter((m) => !m.leve)) if ((await motor.baixado(x)) > 0) baixados.add(x.id);
-  return aprofundar.escolherReforco({ atual: modeloAtual(), catalogo: todosModelos(), baixados, escolha: cfg.modeloReforco || 'auto' });
+  for (const x of todosModelos().filter((m) => !m.leve)) {
+    const t = await motor.baixado(x).catch((e) => { console.warn('[reforço] não conferiu', x.id, e); return 0; });
+    if (t > 0) baixados.add(x.id);
+  }
+  const modelo = aprofundar.escolherReforco({ atual: modeloAtual(), catalogo: todosModelos(), baixados, escolha });
+  return { modelo, motivo: modelo ? '' : baixados.size ? `escolhido "${escolha}" não está baixado` : 'nenhum modelo maior baixado' };
 }
 
 async function enviar(texto, { extra = null } = {}) {
@@ -1064,7 +1074,7 @@ async function enviar(texto, { extra = null } = {}) {
   if (!extra && ofertada) {
     const r = aprofundar.respostaAOferta(texto);
     if (r === 'nao') { ofertada.oferta.usada = true; document.querySelectorAll('#conversa .oferta').forEach((x) => x.remove()); return respostaDireta(texto, 'Tudo bem.'); }
-    if (r) extra = { tipo: r === 'sim' ? ofertada.oferta.tipo : r, original: ofertada.oferta.pergunta };
+    if (r) extra = { tipo: r === 'sim' ? ofertada.oferta.tipo : r, original: ofertada.oferta.pergunta, anterior: ofertada };
   }
   if (extra || ofertada) document.querySelectorAll('#conversa .oferta').forEach((x) => x.remove());
   if (extra) { const o = ofertaAberta(); if (o) o.oferta.usada = true; extra = { ...extra, ...aprofundar.pedido(extra.tipo, extra.original) }; }
@@ -1087,7 +1097,10 @@ async function enviar(texto, { extra = null } = {}) {
     return aviso('Para ouvir áudios, baixe um Gemma 4 (E2B ou E4B) em Ajustes → Modelos.', 5000);
   }
   // aprofundar/pesquisar com um modelo leve: usa o maior já baixado (modelo de reforço)
-  const mReforco = extra && extra.tipo !== 'resumir' ? await modeloDeReforco() : null;
+  const reforco = extra && extra.tipo !== 'resumir' ? await modeloDeReforco() : { modelo: null };
+  const mReforco = reforco.modelo;
+  // aprofundar: com o modelo maior, ele decide se pesquisa; só com o leve, pesquisa sempre (de cabeça ele inventa)
+  if (extra?.tipo === 'aprofundar') extra.opcoes = { ...extra.opcoes, modo: mReforco || !modeloAtual()?.leve ? 'auto' : 'sempre' };
   const anexosMsg = pendentes;
   pendentes = [];
   const novosDocs = anexosMsg.filter((a) => a.tipo === 'arquivo');
@@ -1137,7 +1150,7 @@ async function enviar(texto, { extra = null } = {}) {
       bloqueado: modoVoz.ativo && modoVoz.bloqueio ? true : undefined,
       mensagensNaConversa: atual.mensagens.length,
       leve: !!modeloAtual()?.leve || undefined,
-      aprofundar: extra?.tipo, reforco: mReforco?.nome,
+      aprofundar: extra?.tipo, reforco: mReforco?.nome || (extra ? `nenhum (${reforco.motivo})` : undefined),
       ...(await estadoDoAparelho()),
     },
   });
@@ -1147,7 +1160,7 @@ async function enviar(texto, { extra = null } = {}) {
     if (mFotos && mFotos.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mFotos.nome });
     if (!mFotos && mAudio && mAudio.id !== cfg.modelo) cockpit.etapa('trocaVisao', { nome: mAudio.nome, audio: true });
     if (!mFotos && !mAudio && mReforco) cockpit.etapa('reforco', { nome: mReforco.nome, para: extra.tipo === 'pesquisar' ? 'pesquisar mais' : 'aprofundar' });
-    await garantirModelo(mFotos || mAudio || mReforco);
+    await garantirModelo(mFotos || mAudio || mReforco, { soTexto: !mFotos && !mAudio && !!mReforco });
     if (registro.emAndamento()) registro.emAndamento().modelo = `${acharModelo(cfg.modelo)?.nome || cfg.modelo} · ${motor.backendCarregado?.() || ''}`;
     if (registro.emAndamento()) registro.emAndamento().contexto.motor = { backend: motor.backendCarregado?.(), visao: motor.visaoCarregada?.(), audio: motor.audioCarregado?.(), mtp: motor.mtpCarregado?.(), ctxMax: modeloAtual()?.ctxMax };
     if (audiosPend.length && motor.nativo && !motor.audioCarregado()) await garantirAudio(modeloAtual());
@@ -1169,7 +1182,9 @@ async function enviar(texto, { extra = null } = {}) {
     const perguntaModelo = extra ? extra.pergunta : vid
       ? `${texto || 'O que acontece neste vídeo?'}\n\n(Anexei o vídeo “${vid.video.nome}”${vid.video.duracao ? `, ${Math.round(vid.video.duracao)} s` : ''}: as imagens são quadros do vídeo em ordem, em grades 2x2 com o tempo no canto de cada quadro${audiosPend.some((a) => a.video) ? '; o áudio é a trilha do vídeo' : ''}.)`
       : texto;
-    const r = await responder(perguntaModelo, atual.mensagens, {
+    // pesquisar mais: sem a resposta anterior no histórico (o modelo leve copiava a própria resposta errada)
+    const historicoModelo = extra?.tipo === 'pesquisar' && extra.anterior ? atual.mensagens.filter((m) => m !== extra.anterior) : atual.mensagens;
+    const r = await responder(perguntaModelo, historicoModelo, {
       // modelos leves leem pouco de cada vez: pesquisa curta (3 páginas, sem a 2ª rodada)
       modo: cfg.modo, profundidade: mUsado?.leve && cfg.profundidade !== 'rapida' ? 'rapida' : cfg.profundidade, contexto: Math.min(cfg.contexto, mUsado?.ctxMax || cfg.contexto), resumo: atual.resumo || '', imagens, documentos,
       pensar: !!cfg.pensar, geracao: geracaoDe(mUsado), celular: cfg.acoesCelular !== false && !extra,
@@ -1458,7 +1473,7 @@ const modoVoz = {
     if (this.bloqueio) { this.bloqueio = false; Sistema.sairDoBloqueio().catch(() => {}); }
     this.fala?.cancelar();
     this.pararVigia();
-    this.pararEscuta?.();
+    if (this.pararEscuta) pararFrase('fechou o modo voz');
     $('vozAcao').hidden = true;
     $('modoVoz').hidden = true;
     pararDeOuvir();
@@ -1945,6 +1960,12 @@ ouvirEvento('baixou', (id) => {
 
 // arquivos de modelos trocados no catálogo: apaga a versão velha
 import('./modelos.js').then(({ ARQUIVOS_ANTIGOS }) => { for (const a of ARQUIVOS_ANTIGOS || []) motor.apagarArquivo(a); }).catch(() => {});
+// o modelo escolhido saiu do catálogo (ex.: MiniCPM5): passa para um que esteja baixado, preferindo os leves
+(async () => {
+  if (acharModelo(cfg.modelo)) return;
+  const lista = [...todosModelos().filter((m) => m.leve), ...todosModelos().filter((m) => !m.leve)];
+  for (const m of lista) if ((await motor.baixado(m)) > 0) { cfg.modelo = m.id; salvarCfg(); atualizarTopo?.(); return; }
+})().catch(() => {});
 
 // voltar do Android: fecha folha/gaveta; no chat, para a fala/geração; senão minimiza
 if (motor.nativo) {

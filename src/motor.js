@@ -195,8 +195,18 @@ async function gerar(mensagens, opcoes = {}) {
     opcoes = { ...opcoes, maxTokens: (opcoes.maxTokens || 1024) + 600 };
   }
   if (!nativo) return demo(mensagens, opcoes.aoToken, opcoes);
-  if (carregado?.motor === 'litert') return gerarLitert(mensagens, opcoes);
-  return gerarLlama(mensagens, opcoes);
+  const r = carregado?.motor === 'litert' ? await gerarLitert(mensagens, opcoes) : await gerarLlama(mensagens, opcoes);
+  // modelos que pensam sozinhos (LFM2.5 2.6B) gastavam todos os tokens no <think> e a resposta saía vazia:
+  // tenta de novo uma vez, com mais espaço e pedindo resposta direta
+  if (!opcoes.pensar && !opcoes._semPensar && !String(r?.texto || '').trim() && String(r?.pensamento || '').length > 20 && !r?.parado) {
+    console.warn('[motor] resposta vazia (só pensamento); tentando de novo sem pensar');
+    const direto = 'Responda direto, sem pensar em voz alta e sem a tag <think>.';
+    const msgs = mensagens[0]?.role === 'system'
+      ? mensagens.map((m, i) => (i === 0 ? { ...m, content: `${m.content}\n\n${direto}` } : m))
+      : [{ role: 'system', content: direto }, ...mensagens];
+    return gerar(msgs, { ...opcoes, _semPensar: true, maxTokens: (opcoes.maxTokens || 1024) + 900 });
+  }
+  return r;
 }
 
 let seqLitert = 0;

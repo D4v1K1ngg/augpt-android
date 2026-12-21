@@ -9,7 +9,8 @@
 const HF = 'https://huggingface.co';
 
 /** Arquivos de versões antigas do catálogo (apagados na abertura para não ocupar espaço à toa). */
-export const ARQUIVOS_ANTIGOS = ['minicpm_wi4b32_wi8_afp32_gpu_opt.litertlm'];
+// MiniCPM5: saiu do catálogo em 20/12 (repetia a pergunta ou respondia vazio nos testes)
+export const ARQUIVOS_ANTIGOS = ['minicpm_wi4b32_wi8_afp32_gpu_opt.litertlm', 'MiniCPM5-1B-4k.litertlm'];
 
 export const MODELOS = [
   {
@@ -90,19 +91,6 @@ export const MODELOS = [
     arquivo: 'LFM2.5-1.2B-Instruct_int4_gpu.litertlm',
     url: `${HF}/litert-community/LFM2.5-1.2B-Instruct/resolve/main/LFM2.5-1.2B-Instruct_int4_gpu.litertlm`,
     gb: 0.74,
-    motor: 'litert',
-    mtp: false,
-  },
-  {
-    id: 'minicpm5-1b',
-    leve: true,
-    ctxMax: 4096,
-    nome: 'MiniCPM5 1B',
-    desc: 'Experimental: nos testes às vezes repete a pergunta em vez de responder (o formato de conversa do arquivo não bate). Prefira o LFM2.5 1.2B.',
-    // a versão da litert-community tem só 1024 tokens de entrada (não cabe o pedido do AuGPT): esta tem 4096
-    arquivo: 'MiniCPM5-1B-4k.litertlm',
-    url: `${HF}/Tdamre/MiniCPM5-1B-litert-lm/resolve/main/MiniCPM5-1B.litertlm`,
-    gb: 1.1,
     motor: 'litert',
     mtp: false,
   },

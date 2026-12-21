@@ -44,3 +44,20 @@ test('modelos leves: consultas que são pedaço do prompt e prompt vazando na re
   assert.equal(semVazamento('Hoje é domingo, 20 de dezembro de 2026.\n\n## Regras\n\n- Comece DIRETO pela resposta.'), 'Hoje é domingo, 20 de dezembro de 2026.');
   assert.equal(semVazamento('Resposta normal.\n\n## Detalhes\nmais coisa'), 'Resposta normal.\n\n## Detalhes\nmais coisa');
 });
+
+test('clima em datas: dia 25, dia da semana, natal; nada de "chuva" como cidade', () => {
+  const dom = new Date(2026, 11, 20); // domingo
+  assert.equal(tipoRapido('vê para mim se no dia 25 de dezembro vai ter previsão de chuva'), 'clima');
+  assert.equal(diaPedido('vai chover no dia 25 de dezembro?', dom), 5);
+  assert.equal(diaPedido('previsão para o dia 25', dom), 5);
+  assert.equal(diaPedido('vai chover dia 2?', dom), 13); // dia 2 já passou neste mês: o de janeiro
+  assert.equal(diaPedido('e no natal?', dom), 5);
+  assert.equal(diaPedido('vai chover no sábado?', dom), 6);
+  assert.equal(diaPedido('previsão para domingo que vem', dom), 7);
+  assert.equal(diaPedido('previsão 31/12', dom), 11);
+  assert.equal(diaPedido('previsão do tempo para hoje', dom), 0);
+  assert.equal(cidadeDoPedido('vê para mim se no dia 25 de dezembro vai ter previsão de chuva'), '');
+  assert.equal(cidadeDoPedido('vai chover no dia 25 em Vitória'), 'Vitória');
+  const dados = { daily: { time: ['2026-12-20', '2026-12-21', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25'], temperature_2m_max: [0, 0, 0, 0, 0, 29.6], temperature_2m_min: [0, 0, 0, 0, 0, 21.2], precipitation_probability_max: [0, 0, 0, 0, 0, 70], weather_code: [0, 0, 0, 0, 0, 63] } };
+  assert.equal(textoClima(dados, { nome: 'Iconha' }, 5), 'Na sexta-feira, dia 25 em Iconha: chuva moderada, entre 21 e 30 graus, com 70% de chance de chuva.');
+});

@@ -130,7 +130,7 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
   let plano = null;
   // modelos leves (450M–2B) não seguem o formato do planejador (repetiam o próprio prompt como busca):
   // decide por regras e busca com as palavras da pessoa
-  if (leve) plano = { pesquisar: PARECE_PESQUISA.test(sem(pergunta)), consultas: [] };
+  if (leve) plano = { pesquisar: PARECE_PESQUISA.test(sem(pergunta)) || ehFatual(pergunta), consultas: [] };
   else try {
     const { texto } = await conversar(
       [{ role: 'system', content: PLANEJADOR(prof.consultas, tipo) + (resumo ? `\n\nResumo da conversa até aqui:\n${resumo.slice(0, 1200)}` : '') }, ...historicoCurto(historico, 2, 500), { role: 'user', content: pergunta }],
@@ -159,6 +159,18 @@ export async function planejar(pergunta, historico, modo, prof, tipo, resumo = '
   return { pesquisar: true, consultas: consultas.slice(0, prof.consultas + 1) };
 }
 
+/**
+ * Pergunta de fato (quem, qual, o que disse, quando…): um modelo leve de cabeça inventa
+ * ("Balaão disse: vamos começar a ler…"); com as fontes ele acerta. Conversa, opinião, texto criativo e conta não entram.
+ */
+export function ehFatual(pergunta) {
+  const t = sem(pergunta).replace(/[?!.,]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.split(' ').length < 3) return false;
+  if (/\b(voce|vc|tu|te|seu nome|achas?|opiniao|prefere|gosta)\b/.test(t)) return false;
+  if (/^(escrev|cri[ae]|invent|fa[cz]a? um|me conta uma|conte uma|traduz|resum|corrig|reescrev|calcul)/.test(t) || /\d\s*[-+*/x^]\s*\d/.test(t)) return false;
+  return /^(qual|quais|quem|quando|onde|quanto|quantos|quantas|o que|oque|por que|porque|como (foi|era|surgiu|morreu|nasceu|aconteceu|comecou|terminou)|em que ano|de onde)\b/.test(t);
+}
+
 /** Consulta que é pedaço do prompt ou modelo de exemplo ("[sua localização]", "mensagem do usuário"…). */
 export const consultaEstranha = (c) => /\[[^\]]*\]|mensagem do usu[aá]rio|pesquisa na internet\?|\bjson\b|"pesquisar"|consultas?:/i.test(c);
 
@@ -166,7 +178,9 @@ export const consultaEstranha = (c) => /\[[^\]]*\]|mensagem do usu[aá]rio|pesqu
 export function semVazamento(t) {
   const s = String(t || '');
   const m = s.search(/\n\s*(#{1,3}\s*Regras|Regras:\s*\n|-\s*Comece DIRETO|FONTES:\s*\n|Hoje é [^\n]*\nResponda em português)/);
-  return (m > 0 ? s.slice(0, m) : s).trim();
+  return (m > 0 ? s.slice(0, m) : s)
+    .replace(/^\s*(claro[,!.]?\s*)?(vou|vamos) (falar|responder|dizer)( isso)? em voz alta[:.]?\s*/i, '') // o 450M narrava o prompt de voz
+    .trim();
 }
 
 /* ------------------------------ 2. buscar e ler ------------------------------ */

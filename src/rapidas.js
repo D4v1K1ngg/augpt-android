@@ -13,7 +13,7 @@ const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julh
 
 const HORA = /^(e |ei |me )?(diz |fala )?(que horas? (sao|e|eh)|que hora e|hora certa|quais? (e|sao) as horas?|horas?)( agora)?\??$/;
 const DATA = /^(e |e e )?(que dia( (e|eh|e hoje|eh hoje|estamos|e amanha))?|hoje e (que )?dia|hoje|qual (e )?a data( de hoje)?|data de hoje|que dia da semana( e)?( hoje)?|dia de hoje|amanha e que dia|que dia e amanha)\??$/;
-const CLIMA = /\b(previsao do tempo|previsao pra|previsao para|vai chover|vai fazer (frio|calor|sol)|ta chovendo|esta chovendo|(como|qual) (esta|ta|e|vai estar|fica) o (tempo|clima)|(tempo|clima|temperatura) (hoje|amanha|agora|la fora|de hoje|de amanha|em|no|na|para|pra)|(esta|ta) (frio|calor|quente)|chuva (hoje|amanha|agora)|quantos graus|temperatura)\b/;
+const CLIMA = /\b(previsao de chuva|vai ter chuva|vai chover|chover|chuva (no|na|em|dia|pro|para o|sabado|domingo)|previsao do tempo|previsao pra|previsao para|vai chover|vai fazer (frio|calor|sol)|ta chovendo|esta chovendo|(como|qual) (esta|ta|e|vai estar|fica) o (tempo|clima)|(tempo|clima|temperatura) (hoje|amanha|agora|la fora|de hoje|de amanha|em|no|na|para|pra)|(esta|ta) (frio|calor|quente)|chuva (hoje|amanha|agora)|quantos graus|temperatura)\b/;
 const NAO_CLIMA = /\b(climatic|aquecimento global|clima organizacional|clima (de|da|do|entre) (trabalho|empresa|time|relacionamento)|temperatura (do|da|de) (processador|cpu|gpu|celular|bateria|forno|corpo|febre)|febre)\b/;
 
 /** Que resposta rápida serve? 'hora' | 'data' | 'clima' | null */
@@ -26,22 +26,54 @@ export function tipoRapido(pergunta) {
   return null;
 }
 
-/** Hoje / amanhã / depois de amanhã → 0, 1, 2 */
-export function diaPedido(pergunta) {
+const DIAS_SEMANA = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+const MESES_SEM = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+/**
+ * Quantos dias a partir de hoje: hoje 0, amanhã 1, "sábado", "dia 25", "25 de dezembro", "25/12", "natal"…
+ * (o dia já passou neste mês/ano → o próximo).
+ */
+export function diaPedido(pergunta, agora = new Date()) {
   const t = sem(pergunta);
+  const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+  const ate = (d) => Math.round((d - hoje) / 864e5);
   if (/depois de amanha/.test(t)) return 2;
   if (/amanha/.test(t)) return 1;
+  let dia = null;
+  let mes = null;
+  let m = t.match(/\b(\d{1,2})\s*\/\s*(\d{1,2})\b/);
+  if (m) { dia = +m[1]; mes = +m[2] - 1; }
+  if (dia == null && (m = t.match(/\b(\d{1,2})\s+de\s+([a-z]+)/)) && MESES_SEM.includes(m[2])) { dia = +m[1]; mes = MESES_SEM.indexOf(m[2]); }
+  if (dia == null && (m = t.match(/\bdia\s+(\d{1,2})\b/))) dia = +m[1];
+  if (dia == null && /\bnatal\b/.test(t)) { dia = 25; mes = 11; }
+  if (dia == null && /\b(ano novo|reveillon|virada do ano)\b/.test(t)) { dia = 31; mes = 11; }
+  if (dia != null && dia >= 1 && dia <= 31) {
+    if (mes == null) {
+      let d = new Date(hoje.getFullYear(), hoje.getMonth(), dia);
+      if (d < hoje) d = new Date(hoje.getFullYear(), hoje.getMonth() + 1, dia);
+      return ate(d);
+    }
+    let d = new Date(hoje.getFullYear(), mes, dia);
+    if (d < hoje) d = new Date(hoje.getFullYear() + 1, mes, dia);
+    return ate(d);
+  }
+  const ds = DIAS_SEMANA.findIndex((x) => new RegExp(`\\b${x}(-feira)?\\b`).test(t));
+  if (ds >= 0) {
+    let n = (ds - hoje.getDay() + 7) % 7;
+    if (n === 0 && /\b(que vem|proxim[oa])\b/.test(t)) n = 7;
+    return n;
+  }
   return 0;
 }
 
 /** "previsão do tempo em Vitória amanhã" → "Vitória" */
 export function cidadeDoPedido(pergunta) {
-  const limpa = String(pergunta).replace(/[?!.]+$/g, '').replace(/(?<![\wÀ-ú])(depois de amanhã|depois de amanha|hoje|amanhã|amanha|agora|de manhã|à tarde|à noite)(?![\wÀ-ú])/gi, ' ').replace(/\s+/g, ' ').trim();
+  const limpa = String(pergunta).replace(/[?!.]+$/g, '').replace(/\b(no |na |para o |pro )?(dia \d{1,2}( de [a-zç]+)?|\d{1,2} de [a-zç]+|\d{1,2}\/\d{1,2}|natal|ano novo)\b/gi, ' ').replace(/(?<![\wÀ-ú])(depois de amanhã|depois de amanha|hoje|amanhã|amanha|agora|de manhã|à tarde|à noite)(?![\wÀ-ú])/gi, ' ').replace(/\s+/g, ' ').trim();
   const m = limpa.match(/\b(?:em|no|na|para|pra|de)\s+((?:[A-ZÀ-Úa-zà-ú][\wÀ-ú'’-]*)(?:\s+(?:do|da|de|dos|das|[A-ZÀ-Ú][\wÀ-ú'’-]*))*)\s*$/);
   if (!m) return '';
   const c = m[1].trim();
   // "previsão do tempo" e afins não são cidade
-  if (/^(tempo|clima|hoje|agora|semana|fim de semana|minha cidade|aqui|cidade)$/i.test(sem(c))) return '';
+  if (/^(tempo|clima|chuva|sol|frio|calor|neve|vento|hoje|agora|semana|fim de semana|minha cidade|aqui|cidade|natal|ano novo)$/i.test(sem(c))) return '';
   return c;
 }
 
@@ -54,7 +86,7 @@ export function textoHora(d = new Date()) {
 }
 
 export function textoData(pergunta, d = new Date()) {
-  const n = diaPedido(pergunta);
+  const n = Math.min(diaPedido(pergunta, d), 2);
   const x = new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
   const quando = ['Hoje', 'Amanhã', 'Depois de amanhã'][n];
   return `${quando} é ${SEMANA[x.getDay()]}, ${x.getDate()} de ${MESES[x.getMonth()]} de ${x.getFullYear()}.`;
@@ -127,11 +159,23 @@ export function textoClima(dados, local, n = 0) {
     const agora = Math.round(c.temperature_2m);
     return `Agora${onde} faz ${agora} graus, ${descreverTempo(c.weather_code)}${Math.abs(sensacao - agora) >= 3 ? `, com sensação de ${sensacao}` : ''}. Hoje a máxima é de ${max} e a mínima de ${min}${chuvaTxt}.`;
   }
-  return `${n === 1 ? 'Amanhã' : 'Depois de amanhã'}${onde}: ${descreverTempo(d.weather_code[n])}, entre ${min} e ${max} graus${chuvaTxt}.`;
+  return `${rotuloDia(n, d.time?.[n])}${onde}: ${descreverTempo(d.weather_code[n])}, entre ${min} e ${max} graus${chuvaTxt}.`;
+}
+
+/** "Amanhã", "Depois de amanhã" ou "Na sexta-feira, dia 25" (data da previsão "2026-12-25"). */
+function rotuloDia(n, iso) {
+  if (n === 1) return 'Amanhã';
+  if (n === 2) return 'Depois de amanhã';
+  const [a, m, dd] = String(iso || '').split('-').map(Number);
+  if (!a) return `Daqui a ${n} dias`;
+  const x = new Date(a, m - 1, dd);
+  const nome = SEMANA[x.getDay()];
+  return `${x.getDay() === 0 || x.getDay() === 6 ? 'No' : 'Na'} ${nome}, dia ${dd}`;
 }
 
 async function responderClima(pergunta) {
   const n = diaPedido(pergunta);
+  if (n > 15) return { texto: 'A previsão só vai até 16 dias à frente. Pergunte de novo mais perto da data.' };
   const nomeCidade = cidadeDoPedido(pergunta);
   let local = null;
   if (nomeCidade) {
@@ -144,7 +188,7 @@ async function responderClima(pergunta) {
   }
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${local.lat}&longitude=${local.lon}`
     + '&current=temperature_2m,apparent_temperature,weather_code'
-    + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=3';
+    + '&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=16';
   const dados = await json(url);
   return {
     texto: textoClima(dados, local, n),

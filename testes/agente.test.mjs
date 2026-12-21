@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { tipoDoPedido, nomeDoLink, linksDa, rotaDe, ROTAS } from '../src/agente.js';
+import { tipoDoPedido, nomeDoLink, linksDa, rotaDe, ROTAS, ehFatual, semVazamento } from '../src/agente.js';
 import { ETAPAS, faltando } from '../src/etapas.js';
 
 test('tipo do pedido', () => {
@@ -61,4 +61,10 @@ test('etapas: faltando()', () => {
   assert.deepEqual(faltando('ler', {}), ['paginas']);
   assert.deepEqual(faltando('ler', { paginas: [] }), []);
   assert.deepEqual(faltando('inventada', {}), []);
+});
+
+test('modelos leves: pergunta de fato vai para a pesquisa', () => {
+  for (const f of ['O que balaao disse para o povo de Israel?', 'Qual foi a frase que Balaão disse?', 'Quem foi Nikola Tesla?', 'Quando acabou a segunda guerra?', 'onde fica o monte Sinai']) assert.ok(ehFatual(f), f);
+  for (const f of ['o que você acha disso?', 'escreva um poema sobre o mar', 'quanto é 15 x 3', 'oi', 'me conta uma piada', 'qual o seu nome']) assert.ok(!ehFatual(f), f);
+  assert.equal(semVazamento('Claro, vou falar em voz alta: Vai chover à tarde.'), 'Vai chover à tarde.');
 });
