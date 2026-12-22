@@ -12,6 +12,7 @@ import com.getcapacitor.annotation.PermissionCallback
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.InetAddress
@@ -26,6 +27,22 @@ import java.util.concurrent.ConcurrentHashMap
 class AuGPTJarvis : Plugin() {
     private val abertos = ConcurrentHashMap<String, HttpURLConnection>()
     private val parados: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    override fun load() = JarvisAvisos.retomar(context)
+
+    /** Liga os avisos com o PC do código: { ip, porta, nome, chave }. */
+    @PluginMethod
+    fun avisosLigar(call: PluginCall) {
+        val chave = call.getString("chave") ?: return call.reject("sem código")
+        val par = JSONObject().put("ip", call.getString("ip")).put("porta", call.getInt("porta")).put("nome", call.getString("nome") ?: "").put("chave", chave)
+        try { JarvisAvisos.ligar(context, par); call.resolve() } catch (t: Throwable) { call.reject(t.message ?: t.toString()) }
+    }
+
+    @PluginMethod
+    fun avisosDesligar(call: PluginCall) { JarvisAvisos.desligar(context); call.resolve() }
+
+    @PluginMethod
+    fun avisosEstado(call: PluginCall) = call.resolve(JSObject().put("ligado", JarvisAvisos.par(context) != null))
 
     /** Lê o QR com o leitor do Google Play Services (não precisa da permissão da câmera). */
     @PluginMethod

@@ -36,6 +36,7 @@ object Lembretes {
     const val ACAO_FEITO = "com.d4v1k1ngg.augpt.LEMBRETE_FEITO"
     const val ACAO_ADIAR = "com.d4v1k1ngg.augpt.LEMBRETE_ADIAR"
     private const val PREFS = "lembretes"
+    const val DO_JARVIS = "jarvis-" // começo do id dos que vieram do Jarvis do PC
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -48,7 +49,7 @@ object Lembretes {
         prefs(ctx).edit().putString("itens", JSONArray(itens).toString()).apply()
     }
 
-    fun salvar(ctx: Context, item: JSONObject) {
+    @Synchronized fun salvar(ctx: Context, item: JSONObject) {
         val itens = lista(ctx).filter { it.optString("id") != item.optString("id") }.toMutableList()
         // se o horário já passou e repete, pula para a próxima vez
         var quando = item.optLong("quando")
@@ -64,7 +65,7 @@ object Lembretes {
         WidgetAuGPT.atualizar(ctx)
     }
 
-    fun remover(ctx: Context, id: String) {
+    @Synchronized fun remover(ctx: Context, id: String) {
         gravar(ctx, lista(ctx).filter { it.optString("id") != id })
         alarmes(ctx).cancel(pendente(ctx, id))
         NotificationManagerCompat.from(ctx).cancel(id.hashCode())
@@ -74,7 +75,7 @@ object Lembretes {
     fun item(ctx: Context, id: String) = lista(ctx).firstOrNull { it.optString("id") == id }
 
     /** Ids marcados como "Feito" pela notificação desde a última vez que o app perguntou (e limpa). */
-    fun tirarFeitos(ctx: Context): JSONArray {
+    @Synchronized fun tirarFeitos(ctx: Context): JSONArray {
         val s = prefs(ctx).getString("feitos", "[]") ?: "[]"
         prefs(ctx).edit().putString("feitos", "[]").apply()
         return try { JSONArray(s) } catch (_: Throwable) { JSONArray() }
@@ -84,6 +85,26 @@ object Lembretes {
         val a = try { JSONArray(prefs(ctx).getString("feitos", "[]")) } catch (_: Throwable) { JSONArray() }
         a.put(JSONObject().put("id", id).put("em", System.currentTimeMillis()))
         prefs(ctx).edit().putString("feitos", a.toString()).apply()
+    }
+
+    /**
+     * Os lembretes marcados no Jarvis do PC: a lista inteira, toda vez que muda. O id leva a hora, então o que já
+     * estava aqui não muda. O que sumiu antes da hora foi cancelado no PC; o que já tocou fica até "Feito", ou um dia.
+     */
+    @Synchronized fun receberDoJarvis(ctx: Context, itens: JSONArray) {
+        val agora = System.currentTimeMillis()
+        val novos = (0 until itens.length()).map { itens.getJSONObject(it) }.associateBy { DO_JARVIS + it.getString("id") }
+        val antes = prefs(ctx).getStringSet("jarvis", emptySet())!!.toSet()
+        for (x in lista(ctx)) {
+            val id = x.optString("id")
+            val quando = x.optLong("quando")
+            if ((id in antes && id !in novos && quando > agora) || (id.startsWith(DO_JARVIS) && quando < agora - 24 * 3600_000L)) remover(ctx, id)
+        }
+        for ((id, x) in novos) if (id !in antes) {
+            salvar(ctx, JSONObject().put("id", id).put("titulo", x.optString("titulo")).put("texto", x.optString("texto"))
+                .put("quando", x.getLong("quando")).put("repetir", "nao").put("tipo", "jarvis"))
+        }
+        prefs(ctx).edit().putStringSet("jarvis", novos.keys.toSet()).apply()
     }
 
     /** Pendências que o app manda para o Resumo do dia (textos curtos). */
@@ -131,10 +152,11 @@ object Lembretes {
         }
     }
 
-    fun reagendarTodos(ctx: Context) {
+    @Synchronized fun reagendarTodos(ctx: Context) {
         val agora = System.currentTimeMillis()
         val itens = lista(ctx)
         for (it in itens) {
+            if (it.optBoolean("tocou")) continue
             val repetir = it.optString("repetir", "nao")
             var q = it.optLong("quando")
             while (repetir != "nao" && q < agora - 60_000) q = proxima(q, repetir, it.optInt("dia", 0))
@@ -173,7 +195,7 @@ object Lembretes {
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     /** Hora de tocar: mostra a notificação e, se repete, agenda a próxima. */
-    fun tocar(ctx: Context, id: String) {
+    @Synchronized fun tocar(ctx: Context, id: String) {
         val item = item(ctx, id) ?: return
         criarCanais(ctx)
         when (item.optString("tipo")) {
@@ -188,24 +210,27 @@ object Lembretes {
             while (q < System.currentTimeMillis()) q = proxima(q, repetir, dia)
             item.put("quando", q)
             salvar(ctx, item)
-        } else if (id.endsWith("~adiado")) {
+        } else if (id.endsWith("~adiado") && !id.startsWith(DO_JARVIS)) {
             remover(ctx, id)
+        } else if (id.startsWith(DO_JARVIS)) {
+            gravar(ctx, lista(ctx).onEach { if (it.optString("id") == id) it.put("tocou", true) }) // não toca de novo ao reiniciar
         }
     }
 
     private fun mostrarLembrete(ctx: Context, item: JSONObject) {
         if (!podeNotificar(ctx)) return
         val id = item.optString("id")
+        val doJarvis = id.startsWith(DO_JARVIS)
         val titulo = item.optString("titulo").ifBlank { "Lembrete" }
         val texto = item.optString("texto")
         val n = NotificationCompat.Builder(ctx, CANAL)
             .setSmallIcon(R.drawable.ic_notificacao)
             .setContentTitle(titulo)
-            .setContentText(texto.ifBlank { "Toque para ver suas notas" })
+            .setContentText(texto.ifBlank { if (doJarvis) "Jarvis" else "Toque para ver suas notas" })
             .setStyle(NotificationCompat.BigTextStyle().bigText(texto.ifBlank { titulo }))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setContentIntent(abrirNotas(ctx, id.hashCode()))
+            .setContentIntent(if (doJarvis) JarvisAvisos.abrirConversa(ctx) else abrirNotas(ctx, id.hashCode()))
             .setAutoCancel(true)
             .addAction(0, "Feito", acao(ctx, ACAO_FEITO, id))
             .addAction(0, "Adiar 10 min", acao(ctx, ACAO_ADIAR, id))
@@ -292,21 +317,22 @@ object Lembretes {
         return r
     }
 
-    fun feito(ctx: Context, id: String) {
+    @Synchronized fun feito(ctx: Context, id: String) {
         NotificationManagerCompat.from(ctx).cancel(id.hashCode())
         val base = id.removeSuffix("~adiado")
-        anotarFeito(ctx, base)
+        if (id.startsWith(DO_JARVIS)) JarvisAvisos.feito(ctx, base) else anotarFeito(ctx, base)
         if (id.endsWith("~adiado")) remover(ctx, id)
         val item = item(ctx, base)
         if (item != null && item.optString("repetir", "nao") == "nao") remover(ctx, base)
     }
 
-    fun adiar(ctx: Context, id: String, minutos: Int = 10) {
+    @Synchronized fun adiar(ctx: Context, id: String, minutos: Int = 10) {
         NotificationManagerCompat.from(ctx).cancel(id.hashCode())
         val base = item(ctx, id) ?: return
         val copia = JSONObject(base.toString())
             .put("id", if (id.endsWith("~adiado")) id else "$id~adiado")
             .put("repetir", "nao")
+            .put("tocou", false)
             .put("quando", System.currentTimeMillis() + minutos * 60_000L)
         salvar(ctx, copia)
     }
@@ -327,5 +353,6 @@ class ReceptorLembrete : BroadcastReceiver() {
 class ReceptorInicio : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Lembretes.reagendarTodos(ctx)
+        JarvisAvisos.retomar(ctx)
     }
 }

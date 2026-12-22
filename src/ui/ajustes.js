@@ -360,9 +360,10 @@ const paginaAssistente = {
   titulo: 'Assistente do celular',
   async desenhar(el) {
     if (!sistemaNativo) { el.innerHTML = '<p class="sx-nota">Funciona no app instalado.</p>'; return; }
-    const [a, e] = await Promise.all([
+    const [a, e, av] = await Promise.all([
       Sistema.assistenteEstado().catch(() => ({})),
       Sistema.escutaEstado().catch(() => ({})),
+      jarvis.Ponte.avisosEstado().catch(() => ({})),
     ]);
     const sens = cfg.escutaSensibilidade || 'media';
     const par = jarvis.pareado();
@@ -386,7 +387,7 @@ const paginaAssistente = {
       <div class="cartao-modelo ${cfg.vozJarvis && par ? 'em-uso' : ''}">
         <div class="cab"><strong>Jarvis do PC</strong>${cfg.vozJarvis && par ? '<span class="selo">ligado</span>' : ''}</div>
         <p>No modo voz, quem responde é o Jarvis do seu PC, com a voz e as funções dele. Funciona na rede de casa, com a ligação cifrada. Se o PC não atender, o AuGPT responde pelo celular.</p>
-        ${par ? campo('Conversar com o Jarvis', `Ligado a ${esc(par.nome || par.ip)}`, chave('chJarvis', !!cfg.vozJarvis)) : '<p class="sx-nota">No PC, abra o Jarvis → Configurações → Celular → Ligar e Mostrar o código.</p>'}
+        ${par ? campo('Conversar com o Jarvis', `Ligado a ${esc(par.nome || par.ip)}`, chave('chJarvis', !!cfg.vozJarvis)) + campo('Avisos do Jarvis', 'Lembretes, timers e WhatsApp como notificação. Os lembretes tocam até com o PC desligado. Fica uma notificação fixa (exigência do Android)', chave('chJarvisAvisos', !!av.ligado)) : '<p class="sx-nota">No PC, abra o Jarvis → Configurações → Celular → Ligar e Mostrar o código.</p>'}
         <div class="linha-botoes">
           <button class="botao pequeno ${par ? 'secundario' : ''}" id="jarvisLer" type="button">${par ? 'Ler outro código' : 'Ler o código'}</button>
           <button class="botao pequeno secundario" id="jarvisColar" type="button">Colar o código</button>
@@ -407,6 +408,7 @@ const paginaAssistente = {
       if (!texto) return;
       try { jarvis.parear(texto); } catch (x) { aviso(x.message, 5000); return; }
       cfg.vozJarvis = true; salvarCfg();
+      if (av.ligado) await jarvis.Ponte.avisosLigar(jarvis.pareado()).catch(() => {});
       await redesenharFolha();
       testarJarvis();
     };
@@ -414,8 +416,17 @@ const paginaAssistente = {
     $('jarvisColar').onclick = () => parearJarvis(window.prompt('Cole o código que aparece no Jarvis do PC:'));
     if (par) {
       $('chJarvis').onchange = (ev) => { cfg.vozJarvis = ev.target.checked; salvarCfg(); redesenharFolha(); };
+      $('chJarvisAvisos').onchange = async (ev) => {
+        try {
+          if (!ev.target.checked) await jarvis.Ponte.avisosDesligar();
+          else if (!(await Sistema.notificacoesPedir()).permitido) aviso('Falta permitir as notificações do AuGPT nas configurações do celular.', 5000);
+          else if (!(await jarvis.Ponte.permitirRede()).ok) aviso('Falta permitir o acesso à rede local (dispositivos por perto) nas permissões do AuGPT.', 5000);
+          else await jarvis.Ponte.avisosLigar(par);
+        } catch (x) { aviso(x.message || String(x), 5000); }
+        redesenharFolha();
+      };
       $('jarvisTestar').onclick = testarJarvis;
-      $('jarvisEsquecer').onclick = () => { jarvis.esquecer(); cfg.vozJarvis = false; salvarCfg(); redesenharFolha(); };
+      $('jarvisEsquecer').onclick = async () => { await jarvis.Ponte.avisosDesligar().catch(() => {}); jarvis.esquecer(); cfg.vozJarvis = false; salvarCfg(); redesenharFolha(); };
     }
     $('assEscolher').onclick = () => Sistema.assistenteAbrirAjustes().catch((x) => aviso(x.message || String(x)));
     const configurar = async (dados, msg) => {
