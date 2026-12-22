@@ -205,6 +205,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Jarvis do PC: o Android 17 pede permissão para falar com aparelhos da rede local -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- AuGPT: microfone para o ditado por voz -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- previsão do tempo da cidade onde você está (aproximada) -->

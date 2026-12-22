@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(AuGPTSistema.class);
         registerPlugin(AuGPTCelular.class);
         registerPlugin(AuGPTFerramentas.class);
+        registerPlugin(AuGPTJarvis.class);
         prepararVoz(getIntent());
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);

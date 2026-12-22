@@ -36,6 +36,7 @@ import { abrirGaleria, resultadosGaleria, videoAbertoAgora, fecharVideo } from '
 import * as emb2 from './emb2.js';
 import { faltando as faltandoEtapa } from './etapas.js';
 import * as aprofundar from './aprofundar.js';
+import * as jarvis from './jarvis.js';
 import { criarFalaContinua, som, entenderResposta, ORDINAIS, pedidoPessoal, semPalavraDeAtivacao, comecoFalado } from './conversaVoz.js';
 import * as memoria from './memoria.js';
 import * as ferramentas from './ferramentas.js';
@@ -1463,6 +1464,8 @@ const modoVoz = {
     this.ativo = true;
     this.pausado = false;
     this.semGemma = false;
+    this.semJarvis = false;
+    $('modoVoz').querySelector('.voz-dica').textContent = this.usaJarvis() ? 'Conversando com o Jarvis do PC. Ele responde e volta a ouvir.' : 'Fale normalmente. O AuGPT responde em voz e volta a ouvir.';
     $('modoVoz').hidden = false;
     $('vozPausar').textContent = 'Pausar';
     this.ciclo();
@@ -1595,6 +1598,48 @@ const modoVoz = {
     this.estado('Falando…', '');
     await falar(a.estado === 'feito' ? 'Pronto, feito.' : 'Não consegui fazer. Veja o aviso no chat.', { velocidade: cfg.velocidadeVoz }).catch(() => {});
   },
+  usaJarvis() { return !!cfg.vozJarvis && !this.semJarvis && !!jarvis.pareado(); },
+  /** A fala vai para o Jarvis do PC. false = ele não atendeu, e quem responde é o AuGPT do celular. */
+  async comJarvis(fala) {
+    const dizer = (t) => falar(t, { velocidade: cfg.velocidadeVoz }).catch(() => {});
+    const painel = $('vozAcao');
+    painel.hidden = true;
+    let erro = '';
+    const c = jarvis.perguntar(fala, {
+      aoComecar: () => { if (this.ativo) this.estado('Falando…', ''); this.vigiarInterrupcao(); },
+      aoFala: (f) => { $('vozTexto').textContent = f; },
+      aoErro: (t) => { erro = t; },
+      ler: dizer,
+      aoMostrar: (o) => {
+        painel.replaceChildren(...(o.imagens || []).filter((i) => /^https:\/\/(upload|thumb)\.wikimedia\.org\//.test(i.url)).map((i) => {
+          const img = document.createElement('img');
+          img.src = i.url; img.alt = i.titulo || o.titulo || ''; img.style.cssText = 'max-width:100%;border-radius:12px;margin:4px 0';
+          return img;
+        }), ...(o.mensagens || []).map((m) => {
+          const p = document.createElement('p');
+          p.textContent = `${m.grupo ? `${m.grupo}, ` : ''}${m.de}: ${m.texto}`;
+          return p;
+        }));
+        painel.style.cssText = 'max-height:45vh;overflow:auto';
+        painel.hidden = false;
+      },
+    });
+    this.fala = c; // Interromper, falar por cima e fechar cancelam por aqui
+    const fim = await c.fim;
+    this.fala = null;
+    this.pararVigia();
+    registro.voz({ origem: this.origem || 'botao', motivo: `Jarvis do PC: ${fim}` });
+    if (this.interrompido) { this.interrompido = false; som('ouvindo'); }
+    if (!this.ativo || fim === 'ok' || fim === 'cancelado') return true;
+    this.estado('Falando…', '');
+    if (fim === 'sem-pc') {
+      this.semJarvis = true; // nesta conversa, não espera o PC de novo a cada fala
+      await dizer('O Jarvis do PC não atendeu. Respondo por aqui.');
+      return false;
+    }
+    await dizer(fim === 'recusado' ? 'O código do Jarvis mudou. Leia o código novo nos ajustes.' : erro || 'A ligação com o PC caiu no meio.');
+    return true;
+  },
   async ciclo() {
     let vazios = 0;
     this.vazios = 0;
@@ -1612,7 +1657,8 @@ const modoVoz = {
       this.vazios = 0;
       if (/^(sair|tchau|encerrar|parar|desligar)( do modo voz)?\.?$/i.test(fala)) { this.fechar(); break; }
       // celular bloqueado: ações e coisas pessoais só depois de desbloquear (digital/PIN)
-      if (this.bloqueio && pedidoPessoal(fala)) {
+      // (o Jarvis do PC sabe da agenda, da memória e do WhatsApp: para ele, sempre)
+      if (this.bloqueio && (this.usaJarvis() || pedidoPessoal(fala))) {
         this.estado('Falando…', '');
         const aviso1 = falar('Para isso, desbloqueie o celular.', { velocidade: cfg.velocidadeVoz }).catch(() => {});
         const { ok } = await Sistema.desbloquear().catch(() => ({ ok: false }));
@@ -1622,6 +1668,9 @@ const modoVoz = {
       }
       this.estado('Pensando…', fala);
       som('pensando');
+      if (this.usaJarvis() && await this.comJarvis(fala)) continue;
+      if (!this.ativo) break;
+      this.estado('Pensando…', fala);
       estado.perguntouFalando = true;
       // começa a falar a 1ª frase enquanto o resto ainda está sendo escrito
       this.fala = criarFalaContinua(() => { if (this.ativo) this.estado('Falando…', ''); this.vigiarInterrupcao(); });

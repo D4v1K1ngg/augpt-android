@@ -3,8 +3,9 @@ import { build } from 'esbuild';
 import { readdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const pasta = new URL('.', import.meta.url).pathname;
+const pasta = fileURLToPath(new URL('.', import.meta.url));
 const saida = join(pasta, '.saida');
 rmSync(saida, { recursive: true, force: true });
 const testes = readdirSync(pasta).filter((f) => f.endsWith('.test.mjs')).map((f) => join(pasta, f));

@@ -35,6 +35,7 @@ const PADRAO = {
   geracao: {}, // ajustes finos por modelo (Ajustes → Geração): { id: { temperatura, topK, ... } }
   pensar: false, // botão Think
   segundoPlano: true, // continua respondendo com o app fora da tela
+  vozJarvis: false, // modo voz: quem responde é o Jarvis do PC (Ajustes → Assistente do celular)
   avisarPronta: true, // notificação quando a resposta termina fora da tela
   velocidades: {}, // tokens/s medidos por modelo neste aparelho: { id: { media, n } }
 };

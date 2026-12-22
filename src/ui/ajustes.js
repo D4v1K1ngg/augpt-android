@@ -12,6 +12,7 @@ import { aparelho, avaliar, recomendar, ROTULO_NIVEL, memoriaNecessaria } from '
 import { PROFUNDIDADE } from '../agente.js';
 import { falar, motorUsado, erroVoz } from '../voz.js';
 import * as sx from '../searxng.js';
+import * as jarvis from '../jarvis.js';
 import * as supertonic from '../supertonic.js';
 import * as embeddings from '../embeddings.js';
 import * as visaoClip from '../visao.js';
@@ -364,6 +365,7 @@ const paginaAssistente = {
       Sistema.escutaEstado().catch(() => ({})),
     ]);
     const sens = cfg.escutaSensibilidade || 'media';
+    const par = jarvis.pareado();
     el.innerHTML = `
       <div class="cartao-modelo ${a.padrao ? 'em-uso' : ''}">
         <div class="cab"><strong>Assistente padrão do Android</strong>${a.padrao ? '<span class="selo">ativo</span>' : ''}</div>
@@ -381,7 +383,40 @@ const paginaAssistente = {
         ${e.ligada ? campo('Também com a tela apagada', 'Gasta mais bateria. Desligado: só ouve com a tela acesa', chave('chEscutaApagada', !!cfg.escutaTelaApagada)) : ''}
         <p class="sx-nota" id="escutaNota"></p>
       </div>
+      <div class="cartao-modelo ${cfg.vozJarvis && par ? 'em-uso' : ''}">
+        <div class="cab"><strong>Jarvis do PC</strong>${cfg.vozJarvis && par ? '<span class="selo">ligado</span>' : ''}</div>
+        <p>No modo voz, quem responde é o Jarvis do seu PC, com a voz e as funções dele. Funciona na rede de casa, com a ligação cifrada. Se o PC não atender, o AuGPT responde pelo celular.</p>
+        ${par ? campo('Conversar com o Jarvis', `Ligado a ${esc(par.nome || par.ip)}`, chave('chJarvis', !!cfg.vozJarvis)) : '<p class="sx-nota">No PC, abra o Jarvis → Configurações → Celular → Ligar e Mostrar o código.</p>'}
+        <div class="linha-botoes">
+          <button class="botao pequeno ${par ? 'secundario' : ''}" id="jarvisLer" type="button">${par ? 'Ler outro código' : 'Ler o código'}</button>
+          <button class="botao pequeno secundario" id="jarvisColar" type="button">Colar o código</button>
+          ${par ? '<button class="botao pequeno secundario" id="jarvisTestar" type="button">Testar</button><button class="botao pequeno secundario" id="jarvisEsquecer" type="button">Esquecer</button>' : ''}
+        </div>
+        <p class="sx-nota" id="jarvisNota" role="status"></p>
+      </div>
       <p class="sx-nota">Com o celular bloqueado, o AuGPT responde perguntas gerais. Para ações (mensagens, alarmes, ligações) e coisas pessoais (notas, agenda, memória) ele pede o desbloqueio antes.</p>`;
+    const testarJarvis = async () => {
+      if ($('jarvisNota')) $('jarvisNota').textContent = 'Chamando o PC…';
+      const { ok } = await jarvis.Ponte.permitirRede().catch(() => ({ ok: true }));
+      if (!ok) { if ($('jarvisNota')) $('jarvisNota').textContent = 'Falta permitir o acesso à rede local (dispositivos por perto) nas permissões do AuGPT.'; return; }
+      let erro = '';
+      const r = await jarvis.perguntar('', { tipo: 'oi', aoErro: (t) => { erro = t; } }).fim;
+      if ($('jarvisNota')) $('jarvisNota').textContent = { ok: 'O Jarvis atendeu.', recusado: 'O PC recusou: o código mudou. Leia o código novo.', 'sem-pc': 'O PC não atendeu. Confira se o Jarvis está aberto, se os dois estão na mesma rede e se o firewall do Windows foi liberado.' }[r] || erro || 'A ligação caiu no meio.';
+    };
+    const parearJarvis = async (texto) => {
+      if (!texto) return;
+      try { jarvis.parear(texto); } catch (x) { aviso(x.message, 5000); return; }
+      cfg.vozJarvis = true; salvarCfg();
+      await redesenharFolha();
+      testarJarvis();
+    };
+    $('jarvisLer').onclick = () => jarvis.Ponte.lerCodigo().then((r) => parearJarvis(r.texto)).catch((x) => aviso(x.message || String(x), 5000));
+    $('jarvisColar').onclick = () => parearJarvis(window.prompt('Cole o código que aparece no Jarvis do PC:'));
+    if (par) {
+      $('chJarvis').onchange = (ev) => { cfg.vozJarvis = ev.target.checked; salvarCfg(); redesenharFolha(); };
+      $('jarvisTestar').onclick = testarJarvis;
+      $('jarvisEsquecer').onclick = () => { jarvis.esquecer(); cfg.vozJarvis = false; salvarCfg(); redesenharFolha(); };
+    }
     $('assEscolher').onclick = () => Sistema.assistenteAbrirAjustes().catch((x) => aviso(x.message || String(x)));
     const configurar = async (dados, msg) => {
       $('escutaNota').textContent = msg || '';
